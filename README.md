@@ -166,6 +166,10 @@ The store under `BACKANT_MEMORY_HOME` is shared with backant-kairos, which carri
 
 Issues and pull requests are welcome at [github.com/backant-io/backant-memory](https://github.com/backant-io/backant-memory). [CONTRIBUTING.md](./CONTRIBUTING.md) has the setup, the project layout, how the tests are organised and how a release goes out, and [CHANGELOG.md](./CHANGELOG.md) has what changed per version.
 
+## Agent Office
+
+We also build [Agent Office](https://agentofficehq.com): AI employees for every department.
+
 ## License
 
 Elastic-2.0. See [LICENSE](./LICENSE).
