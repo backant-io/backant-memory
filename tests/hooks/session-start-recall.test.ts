@@ -40,10 +40,12 @@ describe("buildRecallDigest", () => {
     expect(buildRecallDigest("o/r", [])).toBe("");
   });
 
-  it("caps the digest at 12 entries", () => {
+  it("caps the digest at 6 short entries (it is re-read on every turn)", () => {
     const many = Array.from({ length: 30 }, (_, i) => hit({ id: `id${i}`, content: `c${i}`, score: i }));
     const lines = buildRecallDigest("o/r", many).split("\n").filter((l) => l.startsWith("- "));
-    expect(lines.length).toBe(12);
+    expect(lines.length).toBe(6);
+    const long = buildRecallDigest("o/r", [hit({ id: "L", content: "z".repeat(2000) })]);
+    expect(long.length).toBeLessThan(500);
   });
 });
 

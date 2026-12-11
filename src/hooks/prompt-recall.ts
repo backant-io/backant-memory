@@ -24,7 +24,9 @@ import { OllamaClient } from "../ollama/client.js";
 const MIN_PROMPT_CHARS = 12;
 const MAX_CUE_CHARS = 600;
 const K = 4;
-const MAX_CONTENT_CHARS = 280;
+// Durable rows average ~770 chars (live store, 2026-12-11); 280 cut most answers off.
+const MAX_CONTENT_CHARS = 900;
+const MAX_SOURCES = 3;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
 const INJECTED_DIR = ".prompt-recall";
@@ -73,13 +75,19 @@ function renderContent(h: RecallHit): string {
   return truncate(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
 }
 
+/** Cited files let the model confirm a hit with one targeted read instead of a search. */
+function renderSources(h: RecallHit): string {
+  const src = (h.sources ?? []).filter((x) => typeof x === "string" && x.trim()).slice(0, MAX_SOURCES);
+  return src.length ? ` [src: ${src.join(", ")}]` : "";
+}
+
 export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {
   const usable = hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0);
   if (usable.length === 0) return "";
-  const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)} (${h.id})`);
+  const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)}${renderSources(h)} (${h.id})`);
   return [
     `## Memory recall — ${repo} (automatic, backant-memory)`,
-    "Stored knowledge matching this prompt; age = last reinforced. Older entries may be stale — verify before relying on them.",
+    "Stored knowledge for this prompt, best match first; age = last reinforced. If a hit answers the question, use it instead of searching again; open its cited source only to confirm a detail or before you change code.",
     ...lines,
     "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write_ltm / memory_write_episode.",
   ].join("\n");

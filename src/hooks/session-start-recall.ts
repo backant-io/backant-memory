@@ -57,12 +57,19 @@ export function chooseCues(taskState: TaskStateForCues | null): string[] {
  *  must not also compete for the cue-recall lines. */
 const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state"]);
 
+const DIGEST_MAX_ROWS = 6;
+const DIGEST_MAX_CHARS = 300;
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+
 export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
   hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type));
   if (hits.length === 0) return "";
+  // Kept small on purpose: the digest is re-read on every turn of the session,
+  // and per-prompt recall brings the rows a task needs (eval 2026-12-11: the
+  // 12 full rows cost ~4K tokens per task and added no correct answers).
   const lines = dedupeById(hits)
-    .slice(0, 12)
-    .map((h) => `- (${h.type}) ${h.content}`);
+    .slice(0, DIGEST_MAX_ROWS)
+    .map((h) => `- (${h.type}) ${clip(h.content.replace(/\s+/g, " "), DIGEST_MAX_CHARS)}`);
   return `## Project memory — ${repo}\n\nRecalled durable knowledge for this repo (do not relearn):\n${lines.join("\n")}`;
 }
 
