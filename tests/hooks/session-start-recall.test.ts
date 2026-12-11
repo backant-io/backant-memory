@@ -148,3 +148,15 @@ describe("buildDigestForCwd", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("wantsDigest", () => {
+  // WHY: in headless agent runs the digest is a fixed cost on every turn and
+  // per-prompt recall already brings what the task needs (eval 2026-12-11).
+  it("is false for headless (sdk) sessions and true for interactive ones", async () => {
+    const { wantsDigest } = await import("../../src/hooks/session-start-recall.js");
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })).toBe(false);
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "sdk-py" })).toBe(false);
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe(true);
+    expect(wantsDigest({})).toBe(true);
+  });
+});

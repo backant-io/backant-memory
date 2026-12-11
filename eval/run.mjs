@@ -67,6 +67,8 @@ function arm(spec) {
     mem: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
     // Recall injected by the hooks only, no MCP tool list on every turn (read-only agents).
     hooks: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: {}, tools: READ_TOOLS },
+    // Per-prompt recall only, no MCP tool list and no digest: the leanest recall.
+    phook: { hooks: { UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: {}, tools: READ_TOOLS },
     // Per-prompt recall only / session-start digest only: which half pays?
     prompt: { hooks: { UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
     digest: { hooks: { SessionStart: [startHook("session-start-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },

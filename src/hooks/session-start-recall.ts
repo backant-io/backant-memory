@@ -113,6 +113,17 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
  * A handoff brief written by the daemon is prepended as the first section; a
  * store with no `handoff_brief` rows (any standalone install) adds nothing.
  */
+/**
+ * Headless sessions (`claude -p`, the SDK: agents) get no digest. Per-prompt
+ * recall brings what a task needs, and the digest is re-read on every turn
+ * (eval 2026-12-11: without it single tasks used 61% fewer tokens than no
+ * memory on memory-relevant tasks, against 57% with it, and control tasks no
+ * longer cost more). Interactive sessions keep it for the resume brief.
+ */
+export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk");
+}
+
 export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
@@ -157,6 +168,7 @@ if (isHookEntry("session-start-recall")) {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
     const deadline = setTimeout(() => process.exit(0), 5000);
     deadline.unref();
+    if (!wantsDigest()) process.exit(0);
 
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 
