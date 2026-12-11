@@ -36,7 +36,9 @@ const readJsonl = (p) => existsSync(p) ? readFileSync(p, "utf8").split("\n").fil
 // An arm = hooks + MCP servers + extra system prompt. "mem" is the installed
 // Claude Code wiring of backant-memory (SessionStart digest, per-prompt recall,
 // the 9 core tools) built from `--dist` (default: this checkout's dist).
-const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(rg:*)", "Bash(grep:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(sed -n:*)", "Bash(find:*)", "Bash(wc:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)"];
+// Read-only on purpose: the eval runs in real repos. No find (-delete, -exec) and
+// no sed (w command); Read, Grep and Glob cover the search.
+const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(ls:*)", "Bash(wc:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)"];
 
 // Variants: "mem:v1" uses the build and eval daemon named in --variants
 // '{"v1":{"dist":"/path/dist","port":41516}}' (each variant = own build + own daemon).
