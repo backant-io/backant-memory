@@ -25,7 +25,7 @@ def turns(rng):
     out = []
     for f in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
         if os.path.getmtime(f) < rng[0].timestamp(): continue
-        seq, comp = [], []
+        seq, comp, seen = [], [], set()
         for line in open(f, errors="ignore"):
             if '"assistant"' not in line and "compactMetadata" not in line: continue
             try: x = json.loads(line)
@@ -35,6 +35,10 @@ def turns(rng):
             md = x.get("compactMetadata")
             if isinstance(md, dict) and isinstance(md.get("durationMs"), (int, float)): comp.append(md["durationMs"] / 1000)
             if x.get("type") != "assistant" or x.get("isSidechain"): continue
+            # One API message is written as one record per content block: count it once.
+            mid = (x.get("message") or {}).get("id")
+            if mid in seen: continue
+            seen.add(mid)
             u = (x.get("message") or {}).get("usage") or {}
             c = sum(u.get(k, 0) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             if c: seq.append(c)
