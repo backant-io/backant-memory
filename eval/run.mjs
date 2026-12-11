@@ -12,8 +12,8 @@
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -93,11 +93,11 @@ async function daemonUp(port) {
   try { return (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }
 }
 
-async function runOne(task, armName, rep, chain = null) {
-  const a = arm(armName);
+async function runOne(task, armName, rep, chain = null, armObj = null) {
+  const a = armObj ?? arm(armName);
   // Fail loud: a memory arm without its daemon silently degrades to the cold
   // path (or nothing) and would make memory look useless.
-  if (a.env.BACKANT_MEMORY_PORT && !(await daemonUp(a.env.BACKANT_MEMORY_PORT))) {
+  if (a.checkDaemon !== false && a.env.BACKANT_MEMORY_PORT && !(await daemonUp(a.env.BACKANT_MEMORY_PORT))) {
     process.stderr.write(`eval daemon on ${a.env.BACKANT_MEMORY_PORT} is down; stopping\n`);
     process.exit(3);
   }
@@ -108,12 +108,13 @@ async function runOne(task, armName, rep, chain = null) {
     "-p", task.prompt,
     "--output-format", "json",
     "--setting-sources", "",
-    "--settings", JSON.stringify({ ...a.settings, hooks: a.hooks }),
+    "--settings", JSON.stringify({ ...(a.settings ?? {}), hooks: a.hooks }),
     "--strict-mcp-config", "--mcp-config", mcpPath,
     ...(chain ? (chain.resume ? ["--resume", chain.resume] : []) : ["--no-session-persistence"]),
     "--model", args.model ?? "sonnet",
+    ...(a.append ? ["--append-system-prompt", a.append] : []),
     "--allowedTools", ...a.tools,
-    "--disallowedTools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
+    "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
   ];
   const started = Date.now();
   return new Promise((done) => {
@@ -196,6 +197,86 @@ async function cmdChain() {
       }
     }
   }));
+}
+
+// ---- passes: learning curve across clean sessions ------------------------------
+// Every memory system starts EMPTY (its own store per system and rep), so no
+// system has a head start. Pass k runs fold k of the tasks in clean sessions;
+// between passes a research session per repo lets each system study the areas
+// and save what it found. Same instructions for every memory system. "none" runs
+// every fold without memory as the baseline for that fold.
+// Same text for every memory system; only the sentence that names the tools differs.
+const useAndSave = (tools) => `You have a memory system that keeps what earlier sessions learned. ${tools} Check it first for this topic before you search the code. Before your final answer, save the facts you found (which files, the names, how the parts connect) with it, so that a later session can use them.`;
+const NO_NATIVE = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+
+function systemArm(name, store) {
+  const dist = resolve(args.dist ?? join(ROOT, "dist"));
+  const tools = [...READ_TOOLS];
+  mkdirSync(store, { recursive: true });
+  switch (name) {
+    case "none": return { hooks: {}, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false };
+    // Baseline with no memory tool: every final answer is appended to a file that
+    // the next session gets at start.
+    case "log": {
+      const f = join(store, "answers.md");
+      const save = `${NODE} -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const j=JSON.parse(s);const m=j.last_assistant_message||"";if(m)require("fs").appendFileSync(${JSON.stringify(f)},"\\n## "+new Date().toISOString()+"\\n"+m+"\\n")})'`;
+      return { hooks: { SessionStart: [{ hooks: [{ type: "command", command: `cat ${JSON.stringify(f)} 2>/dev/null || true` }] }], Stop: [{ hooks: [{ type: "command", command: save }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false, append: "Notes from earlier sessions, if any, are in the session context. Use them before you search the code." };
+    }
+    case "kg": return { hooks: {}, mcp: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"], env: { MEMORY_FILE_PATH: join(store, "kg.jsonl") } } }, tools: [...tools, "mcp__memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory\" (tools mcp__memory__*: search_nodes, open_nodes, create_entities, add_observations).") };
+    case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools mcp__basic-memory__*: search_notes, read_note, write_note).") };
+    case "backant": {
+      // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
+      return { hooks: { SessionStart: [{ matcher: "startup|clear|compact", ...hook("session-start-recall.js") }], UserPromptSubmit: [hook("prompt-recall.js")], SessionEnd: [hook("session-summary.js")] },
+        mcp: { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env } }, tools: [...tools, "mcp__backant-memory"], env, checkDaemon: false, append: useAndSave("It is the MCP server \"backant-memory\" (tools mcp__backant-memory__*: memory_recall, memory_write); matching entries may also be shown with the prompt.") };
+    }
+    // Claude Code's own auto-memory, in a directory of its own; it may write only there.
+    case "native": {
+      const dir = join(store, "automem");
+      mkdirSync(dir, { recursive: true });
+      return { hooks: {}, mcp: {}, settings: { autoMemoryEnabled: true, autoMemoryDirectory: dir }, tools: [...tools, `Write(/${dir}/**)`, `Edit(/${dir}/**)`], allowWrite: true, env: {}, checkDaemon: false, append: useAndSave(`It is Claude Code's auto-memory directory ${dir} (MEMORY.md and the files in it).`) };
+    }
+    default: throw new Error(`unknown system ${name}`);
+  }
+}
+
+async function cmdPasses() {
+  const tasks = readJsonl(args.tasks);
+  const systems = String(args.systems ?? "none,log,kg,basic,backant").split(",");
+  const reps = Number(args.reps ?? 1);
+  const folds = String(args.folds ?? "A,B,C").split(",");
+  const out = args.out;
+  const storeRoot = resolve(args.stores);
+  const done = new Set(readJsonl(out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
+  const conc = Number(args.concurrency ?? 4);
+  const pool = async (jobs) => {
+    let i = 0;
+    await Promise.all(Array.from({ length: conc }, async () => {
+      while (i < jobs.length) { const j = jobs[i++]; await j(); }
+    }));
+  };
+  const record = (r, extra) => { appendFileSync(out, JSON.stringify({ ...r, ...extra }) + "\n"); process.stderr.write(`${extra.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`); };
+  for (const [fi, fold] of folds.entries()) {
+    const jobs = [];
+    for (let rep = 0; rep < reps; rep++) for (const s of systems) for (const t of tasks.filter((t) => t.kind === fold)) {
+      if (done.has(`${t.id}|${s}|${rep}`)) continue;
+      jobs.push(async () => record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s }));
+    }
+    await pool(jobs);
+    if (fi === folds.length - 1) break;
+    // Research phase between passes: one session per repo and memory system.
+    const rjobs = [];
+    const areas = new Map();
+    for (const t of tasks) { const k = t.repo_dir; if (!areas.has(k)) areas.set(k, new Set()); areas.get(k).add(t.area.split("/").slice(1).join("/")); }
+    for (let rep = 0; rep < reps; rep++) for (const s of systems.filter((x) => x !== "none")) for (const [repo, as] of areas) {
+      const id = `research-${fi + 1}-${repo.split("/").pop()}`;
+      if (done.has(`${id}|${s}|${rep}`)) continue;
+      const prompt = `Study these areas of this repo: ${[...as].join("; ")}. For each area, read the main code and find which files matter, the important names, and how the parts connect. Save what a developer needs for later questions about these areas to your memory. Reply with a short summary.`;
+      rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: repo, prompt }, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s }));
+    }
+    await pool(rjobs);
+  }
 }
 
 // ---- judge --------------------------------------------------------------------
@@ -307,6 +388,7 @@ function cmdReport() {
 const cmd = args._[0];
 if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
+else if (cmd === "passes") await cmdPasses();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
 else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
