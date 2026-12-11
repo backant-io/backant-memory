@@ -216,7 +216,8 @@ function judgeOne(task, answer) {
 async function cmdJudge() {
   const tasks = new Map(readJsonl(args.tasks).map((t) => [t.id, t]));
   const rows = readJsonl(args.in);
-  const todo = rows.filter((r) => r.ok && !r.judge);
+  // Steps with no facts (e.g. "read this file" steps that only grow a chain's context) are not judged.
+  const todo = rows.filter((r) => r.ok && !r.judge && tasks.get(r.task)?.facts?.length);
   let i = 0;
   await Promise.all(Array.from({ length: Number(args.concurrency ?? 4) }, async () => {
     while (i < todo.length) {
