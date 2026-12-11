@@ -1,0 +1,87 @@
+import { isHookEntry } from "./is-entry.js";
+import { spawn } from "node:child_process";
+import { resolvePaths } from "../paths.js";
+import { buildMemoryContext } from "../memory/context.js";
+import { writeStm } from "../tools/memory/write-stm.js";
+import { Embedder } from "../ollama/embeddings.js";
+import { OllamaClient } from "../ollama/client.js";
+import { readStashedPrompt } from "./prompt-recall.js";
+
+/**
+ * Stop hook: learn from doing. When a turn ends with an answer that names repo
+ * files, store "question + answer + cited files" as an observation, so a later
+ * session on the same code finds it through per-prompt recall. Code decides,
+ * not the model: no extra model turns, no tool calls, no instruction to save.
+ * The hook hands off to a detached worker so the session is never held up.
+ */
+
+const MAX_PROMPT_CHARS = 300;
+const MAX_ANSWER_CHARS = 1500;
+const MIN_ANSWER_CHARS = 200;
+const MAX_SOURCES = 8;
+const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+
+/** File paths an answer cites, in order, deduplicated by path. */
+export function citedFiles(answer: string): string[] {
+  const out: string[] = [];
+  for (const m of answer.matchAll(FILE_RE)) {
+    const f = m[1]!;
+    if (!f.includes("/") && !m[2]) continue; // a bare name like "README.md" without a line is too vague
+    if (!out.includes(f)) out.push(f);
+    if (out.length >= MAX_SOURCES) break;
+  }
+  return out;
+}
+
+/** The memory row for one finished task, or null when the answer holds no repo knowledge. */
+export function buildCapture(prompt: string | null, answer: string): { content: string; sources: string[] } | null {
+  const a = answer.replace(/\s+/g, " ").trim();
+  if (a.length < MIN_ANSWER_CHARS) return null;
+  const files = citedFiles(answer);
+  if (files.length === 0) return null;
+  const q = prompt ? `Q: ${clip(prompt.replace(/\s+/g, " ").trim(), MAX_PROMPT_CHARS)}\n` : "";
+  return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
+}
+
+interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean }
+
+async function work(input: StopInput): Promise<void> {
+  if (input.stop_hook_active || !input.last_assistant_message) return;
+  const paths = resolvePaths();
+  const row = buildCapture(readStashedPrompt(paths.dbDir, input.session_id ?? "unknown"), input.last_assistant_message);
+  if (!row) return;
+  const cwd = input.cwd ?? process.cwd();
+  const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
+  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
+  await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
+  await ctx.db.close();
+}
+
+function readStdin(): Promise<string> {
+  return new Promise((resolve) => {
+    let d = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (c) => (d += c));
+    process.stdin.on("end", () => resolve(d));
+    process.stdin.on("error", () => resolve(d));
+  });
+}
+
+if (isHookEntry("capture")) {
+  void (async () => {
+    if (process.argv.includes("--worker")) {
+      const deadline = setTimeout(() => process.exit(0), 30_000);
+      deadline.unref();
+      try { await work(JSON.parse(process.env.BACKANT_CAPTURE_INPUT ?? "{}") as StopInput); } catch { /* best-effort */ }
+      process.exit(0);
+    }
+    try {
+      const raw = (await readStdin()) || "{}";
+      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: raw } });
+      child.unref();
+    } catch { /* never fail the hook */ }
+    process.exit(0);
+  })();
+}

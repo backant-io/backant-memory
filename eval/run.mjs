@@ -231,6 +231,14 @@ function systemArm(name, store) {
       return { hooks: { SessionStart: [{ matcher: "startup|clear|compact", ...hook("session-start-recall.js") }], UserPromptSubmit: [hook("prompt-recall.js")], SessionEnd: [hook("session-summary.js")] },
         mcp: { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env } }, tools: [...tools, "mcp__backant-memory"], env, checkDaemon: false, append: useAndSave("It is the MCP server \"backant-memory\" (tools mcp__backant-memory__*: memory_recall, memory_write); matching entries may also be shown with the prompt.") };
     }
+    // Learn from doing: recall arrives with the prompt, a Stop hook stores each
+    // finished answer that cites repo files. No MCP tool list, no instruction,
+    // so the agent spends no turns on memory.
+    case "auto": {
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
+      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+    }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {
       const dir = join(store, "automem");
@@ -264,7 +272,7 @@ async function cmdPasses() {
       jobs.push(async () => record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s }));
     }
     await pool(jobs);
-    if (fi === folds.length - 1) break;
+    if (fi === folds.length - 1 || args["no-research"]) continue;
     // Research phase between passes: one session per repo and memory system.
     const rjobs = [];
     const areas = new Map();

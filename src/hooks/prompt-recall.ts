@@ -93,6 +93,24 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
   ].join("\n");
 }
 
+// ---- the session's latest question, for the Stop capture hook ---------------------
+
+function promptStashPath(dir: string, sessionId: string): string {
+  return join(dir, INJECTED_DIR, sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".prompt");
+}
+
+/** Keep the latest real question of a session; the Stop hook pairs it with the answer. */
+export function stashPrompt(dir: string, sessionId: string, prompt: string): void {
+  try {
+    mkdirSync(join(dir, INJECTED_DIR), { recursive: true });
+    writeFileSync(promptStashPath(dir, sessionId), prompt);
+  } catch { /* best-effort */ }
+}
+
+export function readStashedPrompt(dir: string, sessionId: string): string | null {
+  try { return readFileSync(promptStashPath(dir, sessionId), "utf8"); } catch { return null; }
+}
+
 // ---- per-session injected-id memory -------------------------------------------
 
 function injectedPath(dir: string, sessionId: string): string {
@@ -176,6 +194,7 @@ if (isHookEntry("prompt-recall")) {
       const sessionId = input.session_id ?? "unknown";
       const cue = cueFromPrompt(prompt);
       const paths = resolvePaths();
+      stashPrompt(paths.dbDir, sessionId, cue);
       const now = new Date();
 
       let hits: RecallHit[] | null = null;
