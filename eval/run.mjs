@@ -237,7 +237,7 @@ function systemArm(name, store) {
     case "auto": {
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
-      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
     }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {

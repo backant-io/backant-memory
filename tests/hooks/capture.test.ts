@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildCapture, citedFiles } from "../../src/hooks/capture.js";
+import { buildCapture, citedFiles, touchedPath } from "../../src/hooks/capture.js";
 
 describe("capture (learn from doing)", () => {
   // WHY: a finished task that found where things are in the repo is the cheapest
@@ -24,6 +24,20 @@ describe("capture (learn from doing)", () => {
     expect(row.content).not.toMatch(/[<>[\]]/);
     expect(row.content).toContain("‹system›");
     expect(row.content.split("\n").length).toBe(2);
+  });
+
+  it("adds the files the task read after the cited ones, as a map for later tasks", () => {
+    // WHY: a later question in the same area usually needs the files the earlier
+    // task read, not only the ones its answer named.
+    const row = buildCapture("q", answer, ["src/queue.ts", "src/mail.ts"])!;
+    expect(row.sources).toEqual(["src/mail.ts", "machine/setup.sh", "src/queue.ts", "capture:stop"]);
+  });
+
+  it("records repo-relative paths of Read/Grep/Glob and skips paths outside the repo", () => {
+    expect(touchedPath("/r", "Read", { file_path: "/r/src/a.ts" })).toBe("src/a.ts");
+    expect(touchedPath("/r", "Grep", { path: "src" })).toBeNull();
+    expect(buildCapture("q", answer.replace("src/mail.ts:127", "mail.ts:127"), ["src/mail.ts"])!.sources).not.toContain("mail.ts");
+    expect(touchedPath("/r", "Read", { file_path: "/etc/passwd" })).toBeNull();
   });
 
   it("ignores bare file names without a folder or line", () => {
