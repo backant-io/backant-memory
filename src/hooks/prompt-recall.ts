@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
@@ -156,7 +156,7 @@ function emit(context: string): void {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("prompt-recall")) {
   void (async () => {
     const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);
     deadline.unref();

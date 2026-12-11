@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
 import { readFileSync } from "node:fs";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -145,7 +145,7 @@ export async function buildDigestForCwd(
   return [handoffSection, lastSessionSection, digest].filter(Boolean).join("\n\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("session-start-recall")) {
   void (async () => {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
     const deadline = setTimeout(() => process.exit(0), 5000);
