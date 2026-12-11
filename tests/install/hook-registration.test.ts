@@ -42,3 +42,20 @@ describe("registerHook", () => {
     expect(JSON.stringify(j.hooks.UserPromptSubmit)).toContain("prompt-recall");
   });
 });
+
+describe("setCompactWindow", () => {
+  // WHY: the context size per turn drives token use; a compact window keeps it
+  // bounded, and memory refills what compaction drops. It must not touch the
+  // user's other settings (hooks, permissions, model).
+  it("sets autoCompactWindow and keeps every other setting", async () => {
+    const { setCompactWindow } = await import("../../src/install/hook-registration.js");
+    const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const p = join(mkdtempSync(join(tmpdir(), "bam-cw-")), "settings.json");
+    writeFileSync(p, JSON.stringify({ model: "opus", hooks: { SessionStart: [] } }));
+    setCompactWindow(p, 250000);
+    expect(JSON.parse(readFileSync(p, "utf8"))).toEqual({ model: "opus", hooks: { SessionStart: [] }, autoCompactWindow: 250000 });
+    expect(() => setCompactWindow(p, 1000)).toThrow(/>= 50000/);
+  });
+});

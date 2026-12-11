@@ -40,10 +40,12 @@ describe("buildRecallDigest", () => {
     expect(buildRecallDigest("o/r", [])).toBe("");
   });
 
-  it("caps the digest at 12 entries", () => {
+  it("caps the digest at 6 short entries (it is re-read on every turn)", () => {
     const many = Array.from({ length: 30 }, (_, i) => hit({ id: `id${i}`, content: `c${i}`, score: i }));
     const lines = buildRecallDigest("o/r", many).split("\n").filter((l) => l.startsWith("- "));
-    expect(lines.length).toBe(12);
+    expect(lines.length).toBe(6);
+    const long = buildRecallDigest("o/r", [hit({ id: "L", content: "z".repeat(2000) })]);
+    expect(long.length).toBeLessThan(500);
   });
 });
 
@@ -123,11 +125,38 @@ describe("buildDigestForCwd", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("still builds the digest when the active task_state has no touched list", async () => {
+    // WHY: task_state's touched is optional in the MCP schema. A row without it
+    // made deriveDecisionCues throw, the daemon swallowed the error and every
+    // session in that repo started with an empty digest (found 2026-12-11).
+    const { taskStateWrite } = await import("../../src/tools/memory/task-state-write.js");
+    const dir = mkdtempSync(join(tmpdir(), "bam-hook-"));
+    const db = await openMemoryDb({ localPath: join(dir, "m.db") });
+    await writeStm({ db, embedder: fakeEmbedder, input: { type: "fact", content: "deploys go through make release", sources: [] } });
+    await taskStateWrite({ db, embedder: fakeEmbedder, input: { epic_id: "e1", title: "ship it", status: "active", plan: [{ step: "release", status: "active" }] } as never });
+    const digest = await buildDigestForCwd(dir, { db, embedder: fakeEmbedder });
+    expect(digest).toContain("make release");
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("returns '' when memory is empty", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bam-hook-"));
     const db = await openMemoryDb({ localPath: join(dir, "m.db") });
     expect(await buildDigestForCwd(dir, { db, embedder: fakeEmbedder })).toBe("");
     await db.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("wantsDigest", () => {
+  // WHY: in headless agent runs the digest is a fixed cost on every turn and
+  // per-prompt recall already brings what the task needs (eval 2026-12-11).
+  it("is false for headless (sdk) sessions and true for interactive ones", async () => {
+    const { wantsDigest } = await import("../../src/hooks/session-start-recall.js");
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })).toBe(false);
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "sdk-py" })).toBe(false);
+    expect(wantsDigest({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe(true);
+    expect(wantsDigest({})).toBe(true);
   });
 });

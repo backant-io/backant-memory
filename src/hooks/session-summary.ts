@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
@@ -253,7 +253,7 @@ async function work(input: HookInput): Promise<void> {
   await ctx.db.close();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("session-summary")) {
   void (async () => {
     if (process.argv.includes("--worker")) {
       const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);

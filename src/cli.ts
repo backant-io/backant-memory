@@ -45,7 +45,7 @@ program.command("serve")
         process.exit(0);
       }
       const token = ensureToken(paths.tokenPath);
-      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel });
+      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel, kairosHome: paths.home });
       startSupervisor();
       process.stderr.write(`backant-memory ${pkg.version} listening on 127.0.0.1:${port}\n`);
     } else {
@@ -65,6 +65,7 @@ program.command("serve")
               workspaceCwd: process.cwd(),
               embeddingModel: paths.embeddingModel,
               forceLocal: true,
+              kairosHome: paths.home,
             });
             return buildMemoryServer({
               workspaceCwd: process.cwd(),
@@ -84,8 +85,9 @@ program.command("install")
   .option("--no-hook")
   .option("--port <n>")
   .option("--refresh-service")
+  .option("--compact-window <tokens>", "set Claude Code autoCompactWindow: compact early, memory refills (250000 measured -63% input tokens)")
   .action(async (opts) => {
-    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined });
+    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined, compactWindow: opts.compactWindow ? Number(opts.compactWindow) : undefined });
     console.log(`installed: MCP at ${r.url}; run 'backant-memory status' to verify`);
   });
 
