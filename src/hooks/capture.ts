@@ -21,6 +21,15 @@ const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
 
+/**
+ * Question and answer can quote untrusted text. Neutralize the characters that
+ * markup and the recall line format use, and keep each part on one line, so a
+ * stored row cannot imitate tags or another recall entry.
+ */
+export function neutralize(s: string): string {
+  return s.replace(/</g, "‹").replace(/>/g, "›").replace(/\[/g, "⟦").replace(/\]/g, "⟧").replace(/\s+/g, " ").trim();
+}
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 /** File paths an answer cites, in order, deduplicated by path. */
@@ -37,12 +46,11 @@ export function citedFiles(answer: string): string[] {
 
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string): { content: string; sources: string[] } | null {
-  // Model output can quote untrusted text: drop markup before it is stored.
-  const a = answer.replace(/<[^>]{1,200}>/g, " ").replace(/\s+/g, " ").trim();
+  const a = neutralize(answer);
   if (a.length < MIN_ANSWER_CHARS) return null;
   const files = citedFiles(answer);
   if (files.length === 0) return null;
-  const q = prompt ? `Q: ${clip(prompt.replace(/\s+/g, " ").trim(), MAX_PROMPT_CHARS)}\n` : "";
+  const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
   return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
 }
 
