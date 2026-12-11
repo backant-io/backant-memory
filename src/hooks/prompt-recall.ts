@@ -77,7 +77,8 @@ function renderContent(h: RecallHit): string {
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
 function renderSources(h: RecallHit): string {
-  const all = (h.sources ?? []).filter((x) => typeof x === "string" && x.trim());
+  // Sources are shown inside the recall line: plain path-like strings only.
+  const all = (h.sources ?? []).filter((x) => typeof x === "string" && /^[\w.\/:@-]+$/.test(x) || x === "capture:stop");
   // A captured answer is model output, not verified knowledge: say so.
   const captured = all.includes("capture:stop");
   // A captured row's files are a map of where the earlier task looked: show more of them.

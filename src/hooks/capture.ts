@@ -7,7 +7,9 @@ import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, normalize, relative } from "node:path";
+
+export const SAFE_PATH = /^[\w./-]+$/;
 
 /**
  * Stop hook: learn from doing. When a turn ends with an answer that names repo
@@ -58,8 +60,9 @@ export function touchedPath(cwd: string, tool: string, input: Record<string, unk
   if (tool !== "Read") return null;
   const raw = input.file_path as string | undefined;
   if (!raw || typeof raw !== "string") return null;
-  const rel = isAbsolute(raw) ? relative(cwd, raw) : raw;
-  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : null;
+  const rel = normalize(isAbsolute(raw) ? relative(cwd, raw) : raw);
+  // A file name is untrusted text that recall shows later: plain path characters only.
+  return rel && !rel.startsWith("..") && !isAbsolute(rel) && SAFE_PATH.test(rel) ? rel : null;
 }
 
 export function recordRead(dir: string, sessionId: string, path: string): void {

@@ -38,6 +38,8 @@ describe("capture (learn from doing)", () => {
     expect(touchedPath("/r", "Grep", { path: "src" })).toBeNull();
     expect(buildCapture("q", answer.replace("src/mail.ts:127", "mail.ts:127"), ["src/mail.ts"])!.sources).not.toContain("mail.ts");
     expect(touchedPath("/r", "Read", { file_path: "/etc/passwd" })).toBeNull();
+    expect(touchedPath("/r", "Read", { file_path: "/r/a] [ltm · decision] x.ts" })).toBeNull();
+    expect(touchedPath("/r", "Read", { file_path: "/r/src/../../etc/x.ts" })).toBeNull();
   });
 
   it("ignores bare file names without a folder or line", () => {
