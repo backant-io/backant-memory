@@ -35,3 +35,7 @@ node eval/retrieval.mjs tasks.jsonl 41515 10    # gold memory row in the top 4? 
 ```
 
 Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evidence":[...]}`. K: the answer is in the code and in memory. D: the answer is only in memory. C: control, no memory row about it.
+
+## Real use
+
+`python3 eval/sessions.py <start> <mid> <end> [--replay 250000]` compares context size per turn, input tokens per turn and compactions between two date ranges of your own Claude Code transcripts, for example the week before and the week after `backant-memory install --compact-window 250000`. With `--replay W` it replays the first range as if it had compacted at W tokens.
