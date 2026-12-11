@@ -86,7 +86,9 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
   try {
     const { active } = await taskStateRead({ db, input: {} });
     const epic = active[0];
-    if (epic) return { title: epic.title, plan: epic.plan, touched: epic.touched };
+    // plan and touched are optional in the task_state schema: default them here,
+    // the one reader every digest goes through.
+    if (epic) return { title: epic.title ?? "", plan: epic.plan ?? [], touched: epic.touched ?? [] };
   } catch {
     /* Layer 1 task_state tool unavailable — fall back to fixed cues */
   }

@@ -45,7 +45,7 @@ program.command("serve")
         process.exit(0);
       }
       const token = ensureToken(paths.tokenPath);
-      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel });
+      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel, kairosHome: paths.home });
       startSupervisor();
       process.stderr.write(`backant-memory ${pkg.version} listening on 127.0.0.1:${port}\n`);
     } else {
@@ -65,6 +65,7 @@ program.command("serve")
               workspaceCwd: process.cwd(),
               embeddingModel: paths.embeddingModel,
               forceLocal: true,
+              kairosHome: paths.home,
             });
             return buildMemoryServer({
               workspaceCwd: process.cwd(),

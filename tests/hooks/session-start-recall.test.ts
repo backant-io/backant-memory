@@ -123,6 +123,21 @@ describe("buildDigestForCwd", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("still builds the digest when the active task_state has no touched list", async () => {
+    // WHY: task_state's touched is optional in the MCP schema. A row without it
+    // made deriveDecisionCues throw, the daemon swallowed the error and every
+    // session in that repo started with an empty digest (found 2026-12-11).
+    const { taskStateWrite } = await import("../../src/tools/memory/task-state-write.js");
+    const dir = mkdtempSync(join(tmpdir(), "bam-hook-"));
+    const db = await openMemoryDb({ localPath: join(dir, "m.db") });
+    await writeStm({ db, embedder: fakeEmbedder, input: { type: "fact", content: "deploys go through make release", sources: [] } });
+    await taskStateWrite({ db, embedder: fakeEmbedder, input: { epic_id: "e1", title: "ship it", status: "active", plan: [{ step: "release", status: "active" }] } as never });
+    const digest = await buildDigestForCwd(dir, { db, embedder: fakeEmbedder });
+    expect(digest).toContain("make release");
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("returns '' when memory is empty", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bam-hook-"));
     const db = await openMemoryDb({ localPath: join(dir, "m.db") });
