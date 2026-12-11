@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+// A/B harness: does memory cut tokens and time per task?
+// Each task runs headless (`claude -p`) once per arm in an isolated setup:
+// no user settings, no plugins, no CLAUDE.md, only the MCP servers and hooks the
+// arm names. Claude Code itself reports tokens, turns and time; a blind judge
+// scores each answer against the task's gold facts.
+//
+//   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
+//   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
+//   node eval/run.mjs report --in r.jsonl [--base none]
+//
+// The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
+// BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = parseArgs(process.argv.slice(2));
+const NODE = process.execPath;
+
+function parseArgs(argv) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--")) out[argv[i].slice(2)] = argv[i + 1]?.startsWith("--") || argv[i + 1] === undefined ? true : argv[++i];
+    else out._.push(argv[i]);
+  }
+  return out;
+}
+
+const readJsonl = (p) => existsSync(p) ? readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+
+// ---- arms ---------------------------------------------------------------------
+// An arm = hooks + MCP servers + extra system prompt. "mem" is the installed
+// Claude Code wiring of backant-memory (SessionStart digest, per-prompt recall,
+// the 9 core tools) built from `--dist` (default: this checkout's dist).
+const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(rg:*)", "Bash(grep:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(sed -n:*)", "Bash(find:*)", "Bash(wc:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)"];
+
+// Variants: "mem:v1" uses the build and eval daemon named in --variants
+// '{"v1":{"dist":"/path/dist","port":41516}}' (each variant = own build + own daemon).
+const VARIANTS = args.variants ? JSON.parse(args.variants) : {};
+
+function arm(spec) {
+  // Modifiers after "+": w<N> = autoCompactWindow N (compact early, as a smaller window would).
+  const [core, ...mods] = spec.split("+");
+  const [name, variant] = core.split(":");
+  const settings = {};
+  for (const m of mods) {
+    if (/^w\d+$/.test(m)) settings.autoCompactWindow = Number(m.slice(1));
+    else throw new Error(`unknown arm modifier ${m}`);
+  }
+  const v = variant ? VARIANTS[variant] : null;
+  if (variant && !v) throw new Error(`unknown variant ${variant}`);
+  const dist = resolve(v?.dist ?? args.dist ?? join(ROOT, "dist"));
+  const port = v?.port ? String(v.port) : undefined;
+  const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
+  // A chain resumes its session per step; a real session sees the digest only at
+  // start and after a compaction, so the eval fires SessionStart for those only.
+  const startHook = (f) => ({ matcher: "startup|clear|compact", ...hook(f) });
+  const memMcp = { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env: memEnv(port) } };
+  const arms = {
+    none: { hooks: {}, mcp: {}, tools: READ_TOOLS },
+    mem: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
+    // Per-prompt recall only / session-start digest only: which half pays?
+    prompt: { hooks: { UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
+    digest: { hooks: { SessionStart: [startHook("session-start-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
+    // Tools only, no hooks: what an agent gets if it must decide to recall.
+    tools: { hooks: {}, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
+  };
+  const a = arms[name];
+  if (!a) throw new Error(`unknown arm ${name}; known: ${Object.keys(arms).join(", ")}`);
+  return { ...a, settings, env: name === "none" ? {} : memEnv(port) };
+}
+
+function memEnv(port) {
+  const env = {};
+  for (const k of ["BACKANT_MEMORY_HOME", "BACKANT_MEMORY_PORT", "BACKANT_MEMORY_OLLAMA_URL"]) if (process.env[k]) env[k] = process.env[k];
+  if (port) env.BACKANT_MEMORY_PORT = port;
+  if (!env.BACKANT_MEMORY_HOME || !env.BACKANT_MEMORY_PORT) throw new Error("memory arms need BACKANT_MEMORY_HOME and BACKANT_MEMORY_PORT (frozen store + eval daemon)");
+  return env;
+}
+
+// ---- run ----------------------------------------------------------------------
+async function daemonUp(port) {
+  try { return (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }
+}
+
+async function runOne(task, armName, rep, chain = null) {
+  const a = arm(armName);
+  // Fail loud: a memory arm without its daemon silently degrades to the cold
+  // path (or nothing) and would make memory look useless.
+  if (a.env.BACKANT_MEMORY_PORT && !(await daemonUp(a.env.BACKANT_MEMORY_PORT))) {
+    process.stderr.write(`eval daemon on ${a.env.BACKANT_MEMORY_PORT} is down; stopping\n`);
+    process.exit(3);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "memeval-"));
+  const mcpPath = join(dir, "mcp.json");
+  writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
+  const argv = [
+    "-p", task.prompt,
+    "--output-format", "json",
+    "--setting-sources", "",
+    "--settings", JSON.stringify({ ...a.settings, hooks: a.hooks }),
+    "--strict-mcp-config", "--mcp-config", mcpPath,
+    ...(chain ? (chain.resume ? ["--resume", chain.resume] : []) : ["--no-session-persistence"]),
+    "--model", args.model ?? "sonnet",
+    "--allowedTools", ...a.tools,
+    "--disallowedTools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
+  ];
+  const started = Date.now();
+  return new Promise((done) => {
+    const p = spawn("claude", argv, { cwd: task.repo_dir, env: { ...process.env, ...a.env }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    p.stdout.on("data", (c) => (out += c));
+    p.stderr.on("data", (c) => (err += c));
+    const kill = setTimeout(() => p.kill("SIGTERM"), Number(args.timeout ?? 600) * 1000);
+    p.on("close", (code) => {
+      clearTimeout(kill);
+      let j = null;
+      try { j = JSON.parse(out); } catch { /* fall through */ }
+      const u = j?.usage ?? {};
+      done({
+        task: task.id, kind: task.kind, arm: armName, rep, model: args.model ?? "sonnet",
+        ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: j?.session_id ?? null,
+        ok: !!j && !j.is_error, exit: code,
+        tokens: { input: u.input_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, cache_create: u.cache_creation_input_tokens ?? 0, output: u.output_tokens ?? 0 },
+        total_tokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0),
+        cost_usd: j?.total_cost_usd ?? null, turns: j?.num_turns ?? null,
+        duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
+        denials: (j?.permission_denials ?? []).length,
+        result: j?.result ?? null, stderr: j ? undefined : err.slice(-2000),
+      });
+    });
+  });
+}
+
+async function cmdRun() {
+  const tasks = readJsonl(args.tasks).filter((t) => !args.only || args.only.split(",").includes(t.id));
+  const arms = String(args.arms ?? "none,mem").split(",");
+  const reps = Number(args.reps ?? 1);
+  const out = args.out;
+  const done = new Set(readJsonl(out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
+  const jobs = [];
+  // Interleave arms per task so drift (load, cache, rate limits) hits both arms alike.
+  for (let rep = 0; rep < reps; rep++) for (const t of tasks) for (const a of arms) if (!done.has(`${t.id}|${a}|${rep}`)) jobs.push([t, a, rep]);
+  const conc = Number(args.concurrency ?? 3);
+  let i = 0, n = 0;
+  await Promise.all(Array.from({ length: conc }, async () => {
+    while (i < jobs.length) {
+      const [t, a, rep] = jobs[i++];
+      const r = await runOne(t, a, rep);
+      appendFileSync(out, JSON.stringify(r) + "\n");
+      process.stderr.write(`[${++n}/${jobs.length}] ${t.id} ${a} rep${rep}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns, ${(r.duration_ms / 1000).toFixed(1)}s` : `FAILED exit=${r.exit}`}\n`);
+    }
+  }));
+}
+
+// ---- chain --------------------------------------------------------------------
+// Real sessions run many prompts in one growing context. A chain runs the tasks
+// of one repo as consecutive prompts of ONE session (--resume), so context grows
+// and early compaction (+w<N>) and memory can be compared on whole sessions.
+async function cmdChain() {
+  const tasks = readJsonl(args.tasks).filter((t) => !args.only || args.only.split(",").includes(t.id));
+  const chains = new Map();
+  for (const t of tasks) {
+    const id = t.repo_dir.split("/").pop();
+    if (!chains.has(id)) chains.set(id, []);
+    chains.get(id).push(t);
+  }
+  const arms = String(args.arms ?? "none,mem").split(",");
+  const reps = Number(args.reps ?? 1);
+  const out = args.out;
+  const done = new Set(readJsonl(out).filter((r) => r.ok && r.chain).map((r) => `${r.chain}|${r.arm}|${r.rep}|${r.step}`));
+  const jobs = [];
+  for (let rep = 0; rep < reps; rep++) for (const [id, ts] of chains) for (const a of arms) jobs.push([id, ts, a, rep]);
+  let i = 0;
+  await Promise.all(Array.from({ length: Number(args.concurrency ?? 3) }, async () => {
+    while (i < jobs.length) {
+      const [id, ts, a, rep] = jobs[i++];
+      if (ts.every((t, step) => done.has(`${id}|${a}|${rep}|${step}`))) continue;
+      let resume = null;
+      for (let step = 0; step < ts.length; step++) {
+        const r = await runOne(ts[step], a, rep, { id, step, resume });
+        appendFileSync(out, JSON.stringify(r) + "\n");
+        process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`);
+        if (!r.ok || !r.session_id) break;
+        resume = r.session_id;
+      }
+    }
+  }));
+}
+
+// ---- judge --------------------------------------------------------------------
+// Blind: the judge sees the question, the gold facts and one answer, never the arm.
+function judgeOne(task, answer) {
+  const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
+  return new Promise((done) => {
+    const p = spawn("claude", ["-p", prompt, "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--model", args.judge ?? "sonnet", "--tools", ""], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (c) => (out += c));
+    p.on("close", () => {
+      try {
+        const text = JSON.parse(out).result;
+        const v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+        const hit = v.facts.filter(Boolean).length;
+        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction });
+      } catch { done(null); }
+    });
+  });
+}
+
+async function cmdJudge() {
+  const tasks = new Map(readJsonl(args.tasks).map((t) => [t.id, t]));
+  const rows = readJsonl(args.in);
+  const todo = rows.filter((r) => r.ok && !r.judge);
+  let i = 0;
+  await Promise.all(Array.from({ length: Number(args.concurrency ?? 4) }, async () => {
+    while (i < todo.length) {
+      const r = todo[i++];
+      r.judge = await judgeOne(tasks.get(r.task), r.result);
+    }
+  }));
+  writeFileSync(args.in, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  process.stderr.write(`judged ${todo.length}\n`);
+}
+
+// ---- report -------------------------------------------------------------------
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : NaN; };
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+// Deterministic LCG so a report is reproducible.
+function bootstrapCI(xs, stat, n = 4000) {
+  let seed = 42;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+  const vals = Array.from({ length: n }, () => stat(Array.from({ length: xs.length }, () => xs[Math.floor(rnd() * xs.length)]))).sort((a, b) => a - b);
+  return [vals[Math.floor(0.025 * n)], vals[Math.floor(0.975 * n)]];
+}
+
+function cmdReport() {
+  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const base = args.base ?? "none";
+  const arms = [...new Set(rows.map((r) => r.arm))];
+  const kinds = [...new Set(rows.map((r) => r.kind))].sort();
+  const byTaskArm = new Map();
+  for (const r of rows) {
+    const k = `${r.task}|${r.arm}`;
+    if (!byTaskArm.has(k)) byTaskArm.set(k, []);
+    byTaskArm.get(k).push(r);
+  }
+  const agg = (rs, f) => mean(rs.map(f));
+  const lines = [];
+  lines.push(`runs: ${rows.length}, base arm: ${base}`);
+  lines.push("arm      kind  n   tokens(mean)  cost$   turns  time_s  correct");
+  for (const a of arms) for (const kind of ["ALL", ...kinds]) {
+    const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
+    if (!rs.length) continue;
+    const judged = rs.filter((r) => r.judge);
+    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
+  }
+  // Paired per task: ratio of arm mean to base mean. Geometric mean of ratios = typical saving.
+  for (const a of arms.filter((x) => x !== base)) for (const kind of ["ALL", ...kinds]) {
+    const pairs = [];
+    for (const t of new Set(rows.filter((r) => kind === "ALL" || r.kind === kind).map((r) => r.task))) {
+      const x = byTaskArm.get(`${t}|${a}`), b = byTaskArm.get(`${t}|${base}`);
+      if (!x || !b) continue;
+      pairs.push({ tok: agg(x, (r) => r.total_tokens) / agg(b, (r) => r.total_tokens), time: agg(x, (r) => r.duration_ms) / agg(b, (r) => r.duration_ms), cost: agg(x, (r) => r.cost_usd ?? 0) / agg(b, (r) => r.cost_usd ?? 1) });
+    }
+    if (!pairs.length) continue;
+    const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
+    const fmt = (key) => {
+      const xs = pairs.map((p) => p[key]);
+      const [lo, hi] = bootstrapCI(xs, gm);
+      return `${((1 - gm(xs)) * 100).toFixed(0)}% less (95% CI ${((1 - hi) * 100).toFixed(0)}..${((1 - lo) * 100).toFixed(0)})`;
+    };
+    lines.push(`${a} vs ${base} [${kind}, ${pairs.length} tasks]: tokens ${fmt("tok")}; time ${fmt("time")}; cost ${fmt("cost")}`);
+  }
+  // Chains: whole-session totals per arm (sum of steps), paired by chain+rep.
+  const chainRows = rows.filter((r) => r.chain);
+  if (chainRows.length) {
+    const tot = new Map();
+    for (const r of chainRows) {
+      const k = `${r.arm}|${r.chain}|${r.rep}`;
+      const t = tot.get(k) ?? { tok: 0, ms: 0, steps: 0, correct: 0, judged: 0 };
+      t.tok += r.total_tokens; t.ms += r.duration_ms; t.steps++;
+      if (r.judge) { t.judged++; t.correct += r.judge.correct ? 1 : 0; }
+      tot.set(k, t);
+    }
+    lines.push("chain totals (mean per chain run): arm, tokens, minutes, steps, correct");
+    for (const a of arms) {
+      const ts = [...tot.entries()].filter(([k]) => k.startsWith(a + "|")).map(([, v]) => v);
+      if (!ts.length) continue;
+      const judged = ts.reduce((x, t) => x + t.judged, 0);
+      lines.push(`  ${a.padEnd(22)} ${String(Math.round(mean(ts.map((t) => t.tok)))).padStart(10)}  ${(mean(ts.map((t) => t.ms)) / 60000).toFixed(1)}  ${mean(ts.map((t) => t.steps)).toFixed(1)}  ${judged ? (100 * ts.reduce((x, t) => x + t.correct, 0) / judged).toFixed(0) + "%" : "-"}`);
+    }
+  }
+  console.log(lines.join("\n"));
+}
+
+const cmd = args._[0];
+if (cmd === "run") await cmdRun();
+else if (cmd === "chain") await cmdChain();
+else if (cmd === "judge") await cmdJudge();
+else if (cmd === "report") cmdReport();
+else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
