@@ -92,7 +92,7 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
   const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)}${renderSources(h)} (${h.id})`);
   return [
     `## Memory recall — ${repo} (automatic, backant-memory)`,
-    "Stored knowledge for this prompt, best match first; age = last reinforced. If a hit answers the question, answer from it and name its cited source; read code only when no hit answers or before you change code.",
+    "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.",
     ...lines,
     "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write_ltm / memory_write_episode.",
   ].join("\n");
