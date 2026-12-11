@@ -279,6 +279,41 @@ async function cmdPasses() {
   }
 }
 
+// ---- curve: learning per pass ------------------------------------------------
+// Per system and pass: mean tokens, time and judged correctness, and the paired
+// ratio to "none" on the same fold. Research sessions are added as overhead, so
+// "total" shows whether the learning paid for itself over the whole run.
+function cmdCurve() {
+  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const sys = [...new Set(rows.map((r) => r.arm))];
+  const passes = [...new Set(rows.filter((r) => r.phase?.startsWith("pass")).map((r) => r.phase))].sort();
+  const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
+  const lines = ["system    pass   tokens   vs none   time_s  vs none  correct"];
+  const tot = new Map();
+  for (const s of sys) for (const ph of passes) {
+    const rs = rows.filter((r) => r.arm === s && r.phase === ph);
+    if (!rs.length) continue;
+    const ratio = (key) => {
+      const xs = [];
+      for (const r of rs) {
+        const b = rows.filter((x) => x.arm === "none" && x.task === r.task);
+        if (b.length) xs.push(r[key] / mean(b.map((x) => x[key])));
+      }
+      return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
+    };
+    const j = rs.filter((r) => r.judge);
+    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
+  }
+  lines.push("whole run (passes + research): system, tokens, minutes, research share");
+  for (const s of sys) {
+    const rs = rows.filter((r) => r.arm === s);
+    const res = rs.filter((r) => r.phase?.startsWith("research"));
+    const sum = rs.reduce((a, r) => a + r.total_tokens, 0);
+    lines.push(`  ${s.padEnd(9)} ${String(sum).padStart(11)}  ${(rs.reduce((a, r) => a + r.duration_ms, 0) / 60000).toFixed(1).padStart(6)}  ${sum ? ((100 * res.reduce((a, r) => a + r.total_tokens, 0)) / sum).toFixed(0) : 0}%`);
+  }
+  console.log(lines.join("\n"));
+}
+
 // ---- judge --------------------------------------------------------------------
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
@@ -389,6 +424,7 @@ const cmd = args._[0];
 if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
 else if (cmd === "passes") await cmdPasses();
+else if (cmd === "curve") cmdCurve();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
 else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
