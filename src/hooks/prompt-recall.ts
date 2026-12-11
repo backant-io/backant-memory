@@ -77,8 +77,13 @@ function renderContent(h: RecallHit): string {
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
 function renderSources(h: RecallHit): string {
-  const src = (h.sources ?? []).filter((x) => typeof x === "string" && x.trim()).slice(0, MAX_SOURCES);
-  return src.length ? ` [src: ${src.join(", ")}]` : "";
+  const all = (h.sources ?? []).filter((x) => typeof x === "string" && x.trim());
+  // A captured answer is model output, not verified knowledge: say so.
+  const captured = all.includes("capture:stop");
+  const src = all.filter((x) => x !== "capture:stop").slice(0, MAX_SOURCES);
+  const label = captured ? "auto-captured answer (unverified)" : "";
+  const parts = [label, src.length ? `src: ${src.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? ` [${parts.join("; ")}]` : "";
 }
 
 export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {

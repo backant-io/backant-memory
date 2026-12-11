@@ -37,7 +37,8 @@ export function citedFiles(answer: string): string[] {
 
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string): { content: string; sources: string[] } | null {
-  const a = answer.replace(/\s+/g, " ").trim();
+  // Model output can quote untrusted text: drop markup before it is stored.
+  const a = answer.replace(/<[^>]{1,200}>/g, " ").replace(/\s+/g, " ").trim();
   if (a.length < MIN_ANSWER_CHARS) return null;
   const files = citedFiles(answer);
   if (files.length === 0) return null;
