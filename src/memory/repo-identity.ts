@@ -15,9 +15,10 @@ export interface RepoIdentity {
 export function parseOriginUrl(url: string): Omit<RepoIdentity, "isLocalOnly"> | null {
   const cleaned = url
     .trim()
+    // Userinfo (a CI token in https://token@github.com/...) is not part of the repo.
     .replace(/^git@github\.com:/, "")
-    .replace(/^ssh:\/\/git@github\.com\//, "")
-    .replace(/^https:\/\/github\.com\//, "")
+    .replace(/^ssh:\/\/(?:[^@/\s]+@)?github\.com\//, "")
+    .replace(/^https:\/\/(?:[^@/\s]+@)?github\.com\//, "")
     .replace(/^git:\/\/github\.com\//, "")
     .replace(/\.git$/, "");
   const m = cleaned.match(/^([^/]+)\/([^/]+)$/);

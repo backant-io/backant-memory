@@ -20,6 +20,17 @@ describe("parseOriginUrl", () => {
     });
   });
 
+  it("ignores credentials embedded in an https remote", () => {
+    // WHY: a clone made with a token still has to land in that repo's store,
+    // not the local-only bucket shared by every unparsed origin.
+    expect(parseOriginUrl("https://x-access-token:example@github.com/pallets/flask.git")).toEqual({
+      owner: "pallets",
+      repo: "flask",
+      repoKey: "pallets/flask",
+      namespace: "pallets",
+    });
+  });
+
   it("sanitizes owner into a libSQL-safe namespace", () => {
     expect(parseOriginUrl("git@github.com:My.Org/Repo.git")!.namespace).toBe("My-Org");
   });
