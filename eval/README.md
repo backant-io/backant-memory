@@ -44,6 +44,8 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
+`passes` systems share one instruction (`useAndSave`); only the sentence that names the tools changes, and every store starts empty. Added competitors: `lean` (`memory-lean@1.7.0`, `MEMORY_FILE_PATH`, its own startup note turned off), `bank` (`@allpepper/memory-bank-mcp@0.2.2`, `MEMORY_BANK_ROOT`), `sqlite` (`@pepk/mcp-memory-sqlite@1.1.1`). The sqlite server's stdio mode ignores `MEMORY_DB_PATH` and opens `~/.claude/memory.db`, so its arm sets `HOME` to the store, the same way `basic` does. `node eval/run.mjs canary --systems lean,bank,sqlite` saves a fact and reads it back in a second process.
+
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):

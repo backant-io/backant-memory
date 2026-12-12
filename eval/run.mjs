@@ -13,7 +13,8 @@
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,9 +36,14 @@ const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPO
 
 if (!["claude", "grok"].includes(EVAL_AGENT)) throw new Error(`unknown EVAL_AGENT=${EVAL_AGENT}`);
 if (!["claude", "grok"].includes(JUDGE_AGENT)) throw new Error(`unknown JUDGE_AGENT=${JUDGE_AGENT}`);
-if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
-  process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
-  process.exit(4);
+
+// Only runs that spawn the answerer or the judge need a key. prepare, curve,
+// report and canary do not, so a missing key must not block them.
+function requireEvalAgent() {
+  if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
+    process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
+    process.exit(4);
+  }
 }
 
 function parseArgs(argv) {
@@ -216,6 +222,7 @@ function grokToolArgs(a) {
 }
 
 async function runOne(task, armName, rep, chain = null, armObj = null) {
+  requireEvalAgent();
   const a = armObj ?? arm(armName);
   // Fail loud: a memory arm without its daemon silently degrades to the cold
   // path (or nothing) and would make memory look useless.
@@ -377,6 +384,16 @@ function systemArm(name, store) {
     }
     case "kg": return { hooks: {}, mcp: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"], env: { MEMORY_FILE_PATH: join(store, "kg.jsonl") } } }, tools: [...tools, "mcp__memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory\" (tools mcp__memory__*: search_nodes, open_nodes, create_entities, add_observations).") };
     case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools mcp__basic-memory__*: search_notes, read_note, write_note).") };
+    // memory-lean: same tool names as the official graph, but search replies stay short.
+    // MEMORY_INSTRUCTIONS=off so it does not add a second instruction block.
+    case "lean": return { hooks: {}, mcp: { "memory-lean": { command: "npx", args: ["-y", "memory-lean@1.7.0"], env: { MEMORY_FILE_PATH: join(store, "memory.jsonl"), MEMORY_INSTRUCTIONS: "off" } } }, tools: [...tools, "mcp__memory-lean"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-lean\" (tools mcp__memory-lean__*: search_nodes, open_nodes, create_entities, add_observations).") };
+    // Cline-style memory bank: one directory of notes, no search index. The agent lists files, then reads.
+    case "bank": return { hooks: {}, mcp: { "memory-bank": { command: "npx", args: ["-y", "@allpepper/memory-bank-mcp@0.2.2"], env: { MEMORY_BANK_ROOT: store } } }, tools: [...tools, "mcp__memory-bank"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-bank\" (tools mcp__memory-bank__*: memory_bank_read, memory_bank_write, memory_bank_update, list_project_files).") };
+    // SQLite drop-in for the official graph (same tool names). Stdio mode ignores
+    // MEMORY_DB_PATH and always opens ~/.claude/memory.db, so HOME is <store>/home
+    // (same isolation idea as basic-memory) and the file stays inside the store.
+    // npm_config_cache keeps the npx download out of that home.
+    case "sqlite": return { hooks: {}, mcp: { "memory-sqlite": { command: "npx", args: ["-y", "@pepk/mcp-memory-sqlite@1.1.1"], env: { HOME: join(store, "home"), npm_config_cache: process.env.npm_config_cache ?? join(homedir(), ".npm") } } }, tools: [...tools, "mcp__memory-sqlite"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-sqlite\" (tools mcp__memory-sqlite__*: search_nodes, open_nodes, create_entities, add_observations).") };
     case "backant": {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
@@ -495,6 +512,7 @@ function cmdPrepare() {
 // ---- judge --------------------------------------------------------------------
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
+  requireEvalAgent();
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
   const judgeHome = JUDGE_AGENT === "grok" ? mkdtempSync(join(tmpdir(), "memjudge-")) : null;
   const argv = JUDGE_AGENT === "grok"
@@ -607,12 +625,214 @@ function cmdReport() {
   console.log(lines.join("\n"));
 }
 
+// ---- canary: save a fact in an empty store, find it in a new process ------------
+// Proves a competitor persists into its own store and nowhere else (not the repo
+// cwd, not a second empty store, not the known home defaults). Same systemArm
+// config the passes command uses.
+const CANARIES = {
+  kg: {
+    save: (needle) => ({ name: "create_entities", arguments: { entities: [{ name: "CanaryFact", entityType: "fact", observations: [`isolated fact ${needle}`] }] } }),
+    find: (needle) => ({ name: "search_nodes", arguments: { query: needle } }),
+  },
+  lean: {
+    save: (needle) => ({ name: "create_entities", arguments: { entities: [{ name: "CanaryFact", entityType: "fact", observations: [`isolated fact ${needle}`] }] } }),
+    find: (needle) => ({ name: "search_nodes", arguments: { query: needle } }),
+  },
+  sqlite: {
+    save: (needle) => ({ name: "create_entities", arguments: { entities: [{ name: "CanaryFact", entityType: "fact", observations: [`isolated fact ${needle}`] }] } }),
+    find: (needle) => ({ name: "search_nodes", arguments: { query: needle } }),
+  },
+  bank: {
+    save: (needle) => ({ name: "memory_bank_write", arguments: { projectName: "canary", fileName: "activeContext.md", content: `isolated fact ${needle}` } }),
+    find: () => ({ name: "memory_bank_read", arguments: { projectName: "canary", fileName: "activeContext.md" } }),
+  },
+};
+
+function textOf(result) {
+  if (result == null) return "";
+  if (typeof result === "string") return result;
+  const parts = result.content?.map((c) => c.text ?? JSON.stringify(c)) ?? [];
+  return [parts.join("\n"), JSON.stringify(result)].filter(Boolean).join("\n");
+}
+
+function filesContain(dir, needle) {
+  if (!existsSync(dir)) return null;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let ents = [];
+    try { ents = readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const ent of ents) {
+      if (ent.name === ".git" || ent.name === "node_modules") continue;
+      const p = join(d, ent.name);
+      if (ent.isDirectory()) stack.push(p);
+      else if (ent.isFile()) {
+        let size = 0;
+        try { size = statSync(p).size; } catch { continue; }
+        if (size > 2_000_000) continue;
+        try { if (readFileSync(p).includes(Buffer.from(needle))) return p; } catch { /* unreadable */ }
+      }
+    }
+  }
+  return null;
+}
+
+function dirBytes(dir) {
+  if (!existsSync(dir)) return 0;
+  let n = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, ent.name);
+      if (ent.isDirectory()) stack.push(p);
+      else if (ent.isFile()) { try { n += statSync(p).size; } catch { /* skip */ } }
+    }
+  }
+  return n;
+}
+
+// Newline-delimited JSON, and Content-Length frames for servers that still use them.
+function mcpTalk(arm, cwd, calls) {
+  const servers = Object.values(arm.mcp ?? {});
+  if (servers.length !== 1) throw new Error("canary expects one mcp server");
+  const spec = servers[0];
+  const child = spawn(spec.command, spec.args ?? [], {
+    cwd,
+    env: { ...process.env, ...spec.env },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let buf = "";
+  let stderr = "";
+  const pending = new Map();
+  const fail = (err) => { for (const [, p] of pending) p.reject(err); pending.clear(); };
+  child.stderr.on("data", (c) => { stderr = (stderr + c.toString()).slice(-2000); });
+  child.on("error", (err) => fail(err));
+  child.on("close", (code) => fail(new Error(`mcp exited ${code}: ${stderr.slice(-500)}`)));
+  const onMsg = (msg) => {
+    if (msg.id == null || !pending.has(msg.id)) return;
+    const p = pending.get(msg.id);
+    pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+    else p.resolve(msg.result);
+  };
+  const consume = () => {
+    while (buf.length) {
+      const headerEnd = buf.indexOf("\r\n\r\n");
+      const lineEnd = buf.indexOf("\n");
+      if (headerEnd !== -1 && buf.slice(0, headerEnd).includes("Content-Length") && (lineEnd === -1 || headerEnd < lineEnd)) {
+        const m = /Content-Length:\s*(\d+)/i.exec(buf.slice(0, headerEnd));
+        const len = Number(m?.[1]);
+        const start = headerEnd + 4;
+        if (!Number.isFinite(len) || buf.length < start + len) return;
+        const body = buf.slice(start, start + len);
+        buf = buf.slice(start + len);
+        try { onMsg(JSON.parse(body)); } catch { /* ignore */ }
+        continue;
+      }
+      if (lineEnd === -1) return;
+      const line = buf.slice(0, lineEnd).trim();
+      buf = buf.slice(lineEnd + 1);
+      if (!line) continue;
+      try { onMsg(JSON.parse(line)); } catch { /* server log */ }
+    }
+  };
+  child.stdout.on("data", (c) => { buf += c.toString("utf8"); consume(); });
+  let nextId = 1;
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`timeout ${method}: ${stderr.slice(-500)}`)); }, Number(args.timeout ?? 90) * 1000);
+    pending.set(id, { resolve, reject, timer });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  const stop = () => new Promise((resolve) => {
+    if (child.exitCode != null || child.signalCode != null) { resolve(); return; }
+    let settled = false;
+    const done = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } done(); }, 2000);
+    child.on("close", done);
+    try { child.stdin.end(); } catch { /* closed */ }
+    try { child.kill("SIGTERM"); } catch { /* gone */ }
+  });
+  return (async () => {
+    try {
+      await request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "mem-canary", version: "0" } });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      const out = [];
+      for (const call of calls) out.push(await request("tools/call", call));
+      return out;
+    } finally { await stop(); }
+  })();
+}
+
+async function cmdCanary() {
+  const systems = String(args.systems ?? "lean,bank,sqlite").split(",").filter(Boolean);
+  const root = resolve(args.stores ?? mkdtempSync(join(tmpdir(), "memcanary-")));
+  const homeLeaks = [join(homedir(), ".claude", "memory-graph"), join(homedir(), ".aim")];
+  const rows = [];
+  let failed = 0;
+  for (const name of systems) {
+    const spec = CANARIES[name];
+    const needle = "CANARY" + randomBytes(6).toString("hex");
+    // The stored sentence, not the bare needle: a search miss often echoes the query.
+    const fact = `isolated fact ${needle}`;
+    const store = join(root, name);
+    const empty = join(root, `${name}-empty`);
+    const repo = mkdtempSync(join(tmpdir(), "memcanary-repo-"));
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    writeFileSync(join(repo, "package.json"), "{}\n");
+    rmSync(store, { recursive: true, force: true });
+    rmSync(empty, { recursive: true, force: true });
+    const row = { system: name, needle, ok: false };
+    if (!spec) { row.error = "no canary"; rows.push(row); failed++; process.stderr.write(`${name}: no canary\n`); continue; }
+    const started = Date.now();
+    try {
+      const arm1 = systemArm(name, store);
+      if (!arm1.append?.startsWith("You have a memory system that keeps what earlier sessions learned.")) throw new Error("instruction pattern drifted");
+      await mcpTalk(arm1, repo, [spec.save(needle)]);
+      const foundAt = Date.now();
+      const found = await mcpTalk(systemArm(name, store), repo, [spec.find(needle)]);
+      const foundText = textOf(found[0]);
+      let emptyText = "";
+      try { emptyText = textOf((await mcpTalk(systemArm(name, empty), repo, [spec.find(needle)]))[0]); }
+      catch (err) { emptyText = String(err.message ?? err); }
+      row.find_ms = Date.now() - foundAt;
+      row.wall_ms = Date.now() - started;
+      row.store_bytes = dirBytes(store);
+      row.found = foundText.includes(fact);
+      row.stored = !!filesContain(store, fact);
+      row.repo_leak = !!filesContain(repo, fact) || existsSync(join(repo, ".aim"));
+      row.other_store = emptyText.includes(fact) || !!filesContain(empty, fact);
+      row.home_leak = homeLeaks.some((p) => !!filesContain(p, fact));
+      row.find_excerpt = foundText.replace(/\s+/g, " ").slice(0, 240);
+      row.ok = row.found && row.stored && !row.repo_leak && !row.other_store && !row.home_leak;
+    } catch (err) {
+      row.error = String(err.message ?? err).slice(0, 500);
+      row.wall_ms = Date.now() - started;
+    }
+    if (!row.ok) failed++;
+    rows.push(row);
+    process.stderr.write(`${name}: ${row.ok ? `PASS find ${row.find_ms}ms, store ${row.store_bytes}B` : `FAIL ${row.error ?? JSON.stringify(row)}`}\n`);
+  }
+  const body = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  if (args.out) writeFileSync(args.out, body);
+  else process.stdout.write(body);
+  if (failed) process.exit(1);
+}
+
+export { systemArm, useAndSave, CANARIES };
+
 const cmd = args._[0];
-if (cmd === "run") await cmdRun();
-else if (cmd === "chain") await cmdChain();
-else if (cmd === "passes") await cmdPasses();
-else if (cmd === "curve") cmdCurve();
-else if (cmd === "prepare") cmdPrepare();
-else if (cmd === "judge") await cmdJudge();
-else if (cmd === "report") cmdReport();
-else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
+const isDirect = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirect) {
+  if (cmd === "run") await cmdRun();
+  else if (cmd === "chain") await cmdChain();
+  else if (cmd === "passes") await cmdPasses();
+  else if (cmd === "curve") cmdCurve();
+  else if (cmd === "prepare") cmdPrepare();
+  else if (cmd === "judge") await cmdJudge();
+  else if (cmd === "report") cmdReport();
+  else if (cmd === "canary") await cmdCanary();
+  else { console.error("usage: run | chain | passes | curve | prepare | judge | report | canary"); process.exit(2); }
+}
