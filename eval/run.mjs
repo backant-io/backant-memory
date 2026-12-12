@@ -17,6 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -211,6 +212,9 @@ function grokToolArgs(a) {
   if (readOnly) {
     for (const rule of ["Bash(mkdir *)", "Bash(mkdir)", "Bash(touch *)", "Bash(touch)", "Bash(tee *)"]) argv.push("--deny", rule);
   }
+  // dontAsk denies shell commands that are not on the read-only list. An allow
+  // rule approves one command (the CLI verbs) without opening repo writes.
+  if (a.shellAllow) for (const rule of a.shellAllow) argv.push("--allow", rule);
   if (Object.keys(a.mcp ?? {}).length) argv.push("--allow", "MCPTool");
   return argv;
 }
@@ -393,6 +397,15 @@ function systemArm(name, store) {
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
       return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+    }
+    // No hooks and no MCP. The agent recalls and writes with the shell verbs.
+    // Same use-and-save sentence as the other agent-driven systems; only the
+    // tool sentence differs. Empty store, cold path (port 9), like auto.
+    case "cli": {
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      const binDir = installCliWrapper(store, dist, NODE);
+      env.PATH = cliPathEnv(binDir, process.env.PATH ?? "");
+      return { hooks: {}, mcp: {}, tools: [...tools, ...CLI_SHELL_ALLOW], env, checkDaemon: false, shellAllow: CLI_SHELL_ALLOW, append: useAndSave(cliToolsSentence()) };
     }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {
