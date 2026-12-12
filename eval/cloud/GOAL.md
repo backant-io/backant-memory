@@ -21,7 +21,7 @@ Main protocol (learning from doing, clean context per task):
   node eval/run.mjs judge --tasks eval/tasks/public-dev.jsonl --in <file>
   node eval/run.mjs curve --in <file>     (per pass and whole run)
   node eval/run.mjs report --in <file>    (paired ratios with 95% bootstrap intervals per fold)
-Every memory system starts from an EMPTY store. Pass k asks fold k: new, similar questions about the same code areas. Always run "none" in the same run (interleaved), because API speed drifts.
+Use the agent CLI and models the orchestrator fixed (EVAL_AGENT, EVAL_MODEL, JUDGE_AGENT, JUDGE_MODEL); never compare numbers made with different ones. Every memory system starts from an EMPTY store. Pass k asks fold k: new, similar questions about the same code areas. Always run "none" in the same run (interleaved), because API speed drifts.
 
 Metrics (report all, every round):
 1. Whole-run tokens vs none (primary). 2. Tokens per pass (pass 1 = first-exposure cost, passes 2-3 = learning gain). 3. Time (duration_ms) per pass and whole run. 4. Correctness: judged complete answers per pass (non-inferiority: a change may not lose more than 1 correct answer per 36 against the current best). 5. Memory size (rows, bytes) and recall latency (hook ms). 6. Competitor rank: run --systems none,auto,log,kg,basic,native at least every 5th round.
