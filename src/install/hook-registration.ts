@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreCompact" | "SessionEnd";
+export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreCompact" | "PostCompact" | "PostToolUse" | "SessionEnd";
 
 export interface RegisterHookOptions {
   /** Claude Code hook event to register under. Default: SessionStart. */

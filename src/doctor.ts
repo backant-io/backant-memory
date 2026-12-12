@@ -18,9 +18,11 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   checks.push(["mcp registered", mcpEntry !== undefined]);
   checks.push(["mcp alwaysLoad (not deferred behind ToolSearch)", mcpEntry?.alwaysLoad === true]);
   const settingsPath = join(homedir(), ".claude/settings.json");
-  const hooksJson = existsSync(settingsPath) ? JSON.stringify(JSON.parse(readFileSync(settingsPath, "utf8")).hooks ?? {}) : "";
+  const hooks = existsSync(settingsPath) ? (JSON.parse(readFileSync(settingsPath, "utf8")).hooks ?? {}) : {};
+  const hooksJson = JSON.stringify(hooks);
   checks.push(["hook: SessionStart digest", hooksJson.includes("session-start-recall")]);
   checks.push(["hook: UserPromptSubmit auto-recall", hooksJson.includes("hooks/prompt-recall")]);
+  checks.push(["hook: PostCompact refill", JSON.stringify(hooks.PostCompact ?? []).includes("prompt-recall")]);
   checks.push(["hook: PreCompact/SessionEnd summary", hooksJson.includes("hooks/session-summary")]);
   const cmd = join(homedir(), ".claude/CLAUDE.md");
   checks.push(["CLAUDE.md block", existsSync(cmd) && readFileSync(cmd, "utf8").includes("backant-memory:start")]);

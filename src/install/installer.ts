@@ -84,6 +84,12 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
     registerHook(settings, `${process.execPath} ${defaultHookPath()}`);
     // Ambient recall: every prompt is a cue (no model judgment needed).
     registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "UserPromptSubmit" });
+    // After compaction the session no longer has the hits it was shown. The same
+    // hook clears that and stashes a short file map; PostToolUse hands the map
+    // back on the next tool result (Grok delivers that context; it does not
+    // deliver PostCompact stdout).
+    registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "PostCompact", timeout: 5 });
+    registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "PostToolUse", timeout: 5 });
     // Close the write side: a deterministic session summary at compaction and exit.
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "PreCompact", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "SessionEnd", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });

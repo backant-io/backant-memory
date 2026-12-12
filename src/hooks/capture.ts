@@ -6,8 +6,8 @@ import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
-import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { isAbsolute, join, normalize, relative } from "node:path";
+import { recordRead, takeReads } from "./session-reads.js";
+import { isAbsolute, normalize, relative } from "node:path";
 
 export const SAFE_PATH = /^[\w./-]+$/;
 
@@ -52,31 +52,20 @@ export function citedFiles(answer: string): string[] {
 // The answer cites only some files; the files read are the map a later task in
 // the same area needs. Recorded per session, merged into the Stop capture.
 
-const readsPath = (dir: string, sessionId: string) => join(dir, ".prompt-recall", sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".reads");
+const READ_TOOLS = new Set(["Read", "read_file"]);
 
-/** Repo-relative path a Read/Grep/Glob call touched, or null. */
+/** Repo-relative path a Read call touched, or null. Grok's tool is `read_file` with `path`. */
 export function touchedPath(cwd: string, tool: string, input: Record<string, unknown>): string | null {
   // Only files read: a Grep/Glob path is a folder or pattern, not a place to go back to.
-  if (tool !== "Read") return null;
-  const raw = input.file_path as string | undefined;
+  if (!READ_TOOLS.has(tool)) return null;
+  const raw = (input.file_path ?? input.path ?? input.filePath) as string | undefined;
   if (!raw || typeof raw !== "string") return null;
   const rel = normalize(isAbsolute(raw) ? relative(cwd, raw) : raw);
   // A file name is untrusted text that recall shows later: plain path characters only.
   return rel && !rel.startsWith("..") && !isAbsolute(rel) && SAFE_PATH.test(rel) ? rel : null;
 }
 
-export function recordRead(dir: string, sessionId: string, path: string): void {
-  try { mkdirSync(join(dir, ".prompt-recall"), { recursive: true }); appendFileSync(readsPath(dir, sessionId), path + "\n"); } catch { /* best-effort */ }
-}
-
-export function takeReads(dir: string, sessionId: string): string[] {
-  try {
-    const p = readsPath(dir, sessionId);
-    const out = [...new Set(readFileSync(p, "utf8").split("\n").filter(Boolean))];
-    rmSync(p, { force: true });
-    return out;
-  } catch { return []; }
-}
+export { recordRead, peekReads, takeReads } from "./session-reads.js";
 
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {

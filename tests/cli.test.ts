@@ -53,6 +53,9 @@ describe("runInstall", () => {
     expect(hookCmds.length).toBe(1);
     // Mid-session and end-of-session hooks are wired too (once each).
     expect(JSON.stringify(st.hooks.UserPromptSubmit).split("prompt-recall").length).toBe(2);
+    expect(JSON.stringify(st.hooks.PostCompact).split("prompt-recall").length).toBe(2);
+    expect(JSON.stringify(st.hooks.PostToolUse).split("prompt-recall").length).toBe(2);
+    expect(st.hooks.PostCompact[0].hooks[0].timeout).toBe(5);
     expect(JSON.stringify(st.hooks.PreCompact).split("session-summary").length).toBe(2);
     expect(JSON.stringify(st.hooks.SessionEnd).split("session-summary").length).toBe(2);
     expect(st.hooks.SessionEnd[0].hooks[0].timeout).toBe(20);

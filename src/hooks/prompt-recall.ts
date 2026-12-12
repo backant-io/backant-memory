@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { peekReads } from "./session-reads.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
@@ -153,6 +154,81 @@ export function rememberInjected(dir: string, sessionId: string, hits: RecallHit
   }
 }
 
+/** Compaction dropped the turns that already showed these hits. The next prompt may inject them again. */
+export function forgetInjected(dir: string, sessionId: string): void {
+  try { unlinkSync(injectedPath(dir, sessionId)); } catch { /* none yet */ }
+}
+
+// ---- refill after compaction --------------------------------------------------
+// A short map of files this session already opened. Four is the top of the range
+// that still points the model at the right place; a longer list makes it read more.
+
+export const REFILL_MAX_FILES = 4;
+
+function refillPath(dir: string, sessionId: string): string {
+  return join(dir, INJECTED_DIR, sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".refill");
+}
+
+/** Most recently read distinct paths, oldest first, capped. */
+export function recentReads(files: string[], max = REFILL_MAX_FILES): string[] {
+  const out: string[] = [];
+  for (let i = files.length - 1; i >= 0 && out.length < max; i--) {
+    const f = files[i];
+    if (f && !out.includes(f)) out.push(f);
+  }
+  return out.reverse();
+}
+
+/**
+ * Map wording, not an answer: compaction removed the earlier turns, so name the
+ * files already found and still have the model read one before it relies on it.
+ * Empty when nothing was read — there is no map to give.
+ */
+export function formatCompactRefill(files: string[]): string {
+  const shown = recentReads(files);
+  if (shown.length === 0) return "";
+  return [
+    "## After compaction — files already located",
+    "Compaction dropped the earlier turns. These files were already found. Go straight to them instead of searching the repo, and read a file before you rely on it.",
+    ...shown.map((f) => `- ${f}`),
+  ].join("\n");
+}
+
+export function stashRefill(dir: string, sessionId: string, text: string): void {
+  try {
+    mkdirSync(join(dir, INJECTED_DIR), { recursive: true });
+    writeFileSync(refillPath(dir, sessionId), text);
+  } catch { /* best-effort */ }
+}
+
+/** One-shot: the next prompt or tool result consumes the map. */
+export function takeRefill(dir: string, sessionId: string): string {
+  try {
+    const p = refillPath(dir, sessionId);
+    const text = readFileSync(p, "utf8").trim();
+    unlinkSync(p);
+    return text;
+  } catch { return ""; }
+}
+
+/** PostCompact: the model no longer has the hits it was shown, and may need the file map. */
+export function noteCompaction(dir: string, sessionId: string, files: string[]): void {
+  forgetInjected(dir, sessionId);
+  const text = formatCompactRefill(files);
+  if (text) stashRefill(dir, sessionId, text);
+  else {
+    try { unlinkSync(refillPath(dir, sessionId)); } catch { /* no stale map */ }
+  }
+}
+
+export function isPostCompactEvent(event: string): boolean {
+  return event === "PostCompact" || event === "postCompact";
+}
+
+export function isPostToolEvent(event: string): boolean {
+  return event === "PostToolUse" || event === "postToolUse";
+}
+
 /** Opportunistic cleanup: session files older than the TTL are removed. */
 function sweepInjected(injDir: string): void {
   try {
@@ -168,8 +244,11 @@ function sweepInjected(injDir: string): void {
 
 interface HookInput {
   session_id?: string;
+  sessionId?: string;
   cwd?: string;
   prompt?: string;
+  hook_event_name?: string;
+  hookEventName?: string;
 }
 
 function readStdin(): Promise<string> {
@@ -182,25 +261,49 @@ function readStdin(): Promise<string> {
   });
 }
 
-function emit(context: string): void {
+function emit(context: string, hookEventName: string): void {
   if (!context) return;
   process.stdout.write(JSON.stringify({
-    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context },
+    hookSpecificOutput: { hookEventName, additionalContext: context },
   }));
+}
+
+function sessionOf(input: HookInput): string {
+  return input.session_id ?? input.sessionId ?? "unknown";
 }
 
 if (isHookEntry("prompt-recall")) {
   void (async () => {
     const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);
     deadline.unref();
+    let heldRefill = "";
     try {
       const input = JSON.parse((await readStdin()) || "{}") as HookInput;
-      const prompt = input.prompt ?? "";
-      if (!shouldRecallPrompt(prompt)) process.exit(0);
-      const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-      const sessionId = input.session_id ?? "unknown";
-      const cue = cueFromPrompt(prompt);
+      const event = input.hook_event_name ?? input.hookEventName ?? "";
       const paths = resolvePaths();
+      const sessionId = sessionOf(input);
+      // Compaction dropped the turns that already contained these hits and the
+      // files the session opened. Remember that, and hand the map to the next
+      // prompt or tool result. This path does no embedding.
+      if (isPostCompactEvent(event)) {
+        noteCompaction(paths.dbDir, sessionId, peekReads(paths.dbDir, sessionId));
+        process.exit(0);
+      }
+      if (isPostToolEvent(event)) {
+        emit(takeRefill(paths.dbDir, sessionId), "PostToolUse");
+        process.exit(0);
+      }
+
+      const prompt = input.prompt ?? "";
+      const refill = takeRefill(paths.dbDir, sessionId);
+      heldRefill = refill;
+      if (!shouldRecallPrompt(prompt)) {
+        heldRefill = "";
+        emit(refill, "UserPromptSubmit");
+        process.exit(0);
+      }
+      const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+      const cue = cueFromPrompt(prompt);
       stashPrompt(paths.dbDir, sessionId, cue);
       const now = new Date();
 
@@ -227,13 +330,15 @@ if (isHookEntry("prompt-recall")) {
       }
 
       const fresh = filterAlreadyInjected(paths.dbDir, sessionId, hits);
-      const context = formatPromptRecall(repo, fresh, now);
+      const context = [refill, formatPromptRecall(repo, fresh, now)].filter(Boolean).join("\n\n");
       if (context) {
-        emit(context);
+        emit(context, "UserPromptSubmit");
         rememberInjected(paths.dbDir, sessionId, fresh);
       }
+      heldRefill = "";
     } catch {
-      /* never block a prompt */
+      // Recall can fail (no store, no embedder). The compaction map is still worth injecting.
+      if (heldRefill) emit(heldRefill, "UserPromptSubmit");
     }
     process.exit(0);
   })();

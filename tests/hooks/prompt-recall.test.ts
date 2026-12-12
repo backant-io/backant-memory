@@ -9,6 +9,13 @@ import {
   formatPromptRecall,
   filterAlreadyInjected,
   rememberInjected,
+  forgetInjected,
+  recentReads,
+  formatCompactRefill,
+  noteCompaction,
+  takeRefill,
+  isPostCompactEvent,
+  isPostToolEvent,
 } from "../../src/hooks/prompt-recall.js";
 import type { RecallHit } from "../../src/tools/memory/recall.js";
 
@@ -101,5 +108,37 @@ describe("per-session injected-id memory", () => {
     expect(second.map((h) => h.id)).toEqual(["c"]);
     // another session is unaffected
     expect(filterAlreadyInjected(dir, "sess-2", [hit({ id: "a" })]).map((h) => h.id)).toEqual(["a"]);
+  });
+
+  it("after compaction the same hits are eligible again and a 4-file map is injected once", () => {
+    // WHY: compaction drops the turns that already showed the hits. Keeping them
+    // filtered forces the next prompt to search again. The map names files already
+    // found; a longer list makes the model read more.
+    const dir = mkdtempSync(join(tmpdir(), "pr-"));
+    rememberInjected(dir, "sess-1", [hit({ id: "a" })]);
+    expect(filterAlreadyInjected(dir, "sess-1", [hit({ id: "a" }), hit({ id: "b" })]).map((h) => h.id)).toEqual(["b"]);
+    noteCompaction(dir, "sess-1", ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"]);
+    expect(filterAlreadyInjected(dir, "sess-1", [hit({ id: "a" })]).map((h) => h.id)).toEqual(["a"]);
+    const map = takeRefill(dir, "sess-1");
+    expect(map).toContain("src/b.ts");
+    expect(map).toContain("src/e.ts");
+    expect(map).not.toContain("src/a.ts");
+    expect(map).toContain("read a file before you rely on it");
+    expect(takeRefill(dir, "sess-1")).toBe("");
+    forgetInjected(dir, "sess-1");
+  });
+});
+
+describe("compact refill", () => {
+  it("keeps the four most recently read paths", () => {
+    expect(recentReads(["a", "b", "a", "c", "d", "e"])).toEqual(["a", "c", "d", "e"]);
+    expect(formatCompactRefill([])).toBe("");
+  });
+  it("names grok's compact and tool events", () => {
+    expect(isPostCompactEvent("PostCompact")).toBe(true);
+    expect(isPostCompactEvent("postCompact")).toBe(true);
+    expect(isPostCompactEvent("PreCompact")).toBe(false);
+    expect(isPostToolEvent("PostToolUse")).toBe(true);
+    expect(isPostToolEvent("postToolUse")).toBe(true);
   });
 });
