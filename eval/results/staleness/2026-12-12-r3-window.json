@@ -15,7 +15,16 @@
     "pin~5": { "one_line": 2, "three_line": 2, "n": 36 },
     "pin~10": { "one_line": 2, "three_line": 2, "n": 36 },
     "pin~20": { "one_line": 2, "three_line": 2, "n": 36 },
-    "pin~40": { "one_line": 4, "three_line": 7, "n": 36 },
+    "pin~40": {
+      "one_line": 4,
+      "three_line": 7,
+      "n": 36,
+      "extra_tasks": [
+        "cobra-2-A command.go:1110 window 1109-1111",
+        "cobra-2-B completions.go:152 window 151-153",
+        "cobra-2-C active_help.go:39 window 38-40"
+      ]
+    },
     "pin~80": { "one_line": 12, "three_line": 12, "n": 36 }
   }
 }
