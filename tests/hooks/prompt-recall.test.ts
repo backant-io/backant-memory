@@ -7,6 +7,7 @@ import {
   cueFromPrompt,
   formatAge,
   formatPromptRecall,
+  contentBudgets,
   filterAlreadyInjected,
   rememberInjected,
 } from "../../src/hooks/prompt-recall.js";
@@ -86,6 +87,31 @@ describe("formatPromptRecall", () => {
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
     expect(out.length).toBeLessThan(1400);
     expect(out).toContain("…");
+  });
+  it("gives the best hit a full body and splits the rest of the budget by score", () => {
+    // Pool 420. Rest scores 0.6, 0.3, 0.1 → shares 0.6, 0.3, 0.1 → 252, 140 (floor), 140 (floor).
+    expect(contentBudgets([
+      { score: 0.9 }, { score: 0.6 }, { score: 0.3 }, { score: 0.1 },
+    ])).toEqual([900, 252, 140, 140]);
+    // Tied or missing scores share the pool evenly, still floored.
+    expect(contentBudgets([{ score: 0.5 }, { score: 0.5 }, { score: 0.5 }, { score: 0.5 }])).toEqual([900, 140, 140, 140]);
+    expect(contentBudgets([{ score: 0 }, { score: 0 }])).toEqual([900, 280]);
+    expect(contentBudgets([])).toEqual([]);
+    const out = formatPromptRecall("o/r", [
+      hit({ id: "low", score: 0.2, content: "L".repeat(2000), sources: ["src/flask/sessions.py", "capture:stop"] }),
+      hit({ id: "high", score: 0.9, content: "H".repeat(2000) }),
+    ], NOW);
+    const lines = out.split("\n");
+    const high = lines.find((l) => l.includes("(high)"))!;
+    const low = lines.find((l) => l.includes("(low)"))!;
+    expect(lines.indexOf(high)).toBeLessThan(lines.indexOf(low));
+    expect(high.length).toBeGreaterThan(low.length + 400);
+    // A short body still carries the file map.
+    expect(low).toContain("src: src/flask/sessions.py");
+    expect(low).toContain("auto-captured answer (unverified)");
+    expect(low).toContain("…");
+    // Four full 900-char bodies no longer fit in the injection.
+    expect(out.length).toBeLessThan(900 * 3);
   });
 });
 

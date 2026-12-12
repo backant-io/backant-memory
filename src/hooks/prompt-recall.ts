@@ -24,8 +24,12 @@ import { OllamaClient } from "../ollama/client.js";
 const MIN_PROMPT_CHARS = 12;
 const MAX_CUE_CHARS = 600;
 const K = 4;
-// Durable rows average ~770 chars (live store, 2026-12-11); 280 cut most answers off.
+// Best hit keeps a full answer. Durable rows average ~770 chars (2026-12-11); 280 cut most answers off.
 const MAX_CONTENT_CHARS = 900;
+// Weaker hits share one pool, split by score. Four full rows were ~3.6k chars per prompt.
+const REST_POOL_CHARS = 420;
+const REST_MIN_CHARS = 140;
+const REST_MAX_CHARS = 280;
 const MAX_SOURCES = 3;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
@@ -63,16 +67,46 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
 }
 
+/**
+ * Characters of body text per hit, best hit first. The top hit always gets
+ * MAX_CONTENT_CHARS. Every other hit takes a share of REST_POOL_CHARS in
+ * proportion to its score (an even split when scores are missing or zero),
+ * clamped to [REST_MIN_CHARS, REST_MAX_CHARS]. Cited files are rendered
+ * outside this budget, so a short hit still names where to read.
+ */
+export function contentBudgets(hits: { score: number }[]): number[] {
+  if (hits.length === 0) return [];
+  const budgets = [MAX_CONTENT_CHARS];
+  const rest = hits.slice(1);
+  if (rest.length === 0) return budgets;
+  const weights = rest.map((h) => (Number.isFinite(h.score) && h.score > 0 ? h.score : 0));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const shares = sum > 0 ? weights.map((w) => w / sum) : rest.map(() => 1 / rest.length);
+  for (const share of shares) {
+    const raw = Math.round(REST_POOL_CHARS * share);
+    budgets.push(Math.min(REST_MAX_CHARS, Math.max(REST_MIN_CHARS, raw)));
+  }
+  return budgets;
+}
+
+/** Highest score first. Ties keep input order so equal matches do not shuffle. */
+function orderByScore(hits: RecallHit[]): RecallHit[] {
+  return hits
+    .map((h, i) => ({ h, i }))
+    .sort((a, b) => (b.h.score - a.h.score) || (a.i - b.i))
+    .map((x) => x.h);
+}
+
 /** Episodes are JSON; render situation → outcome instead of dumping the object. */
-function renderContent(h: RecallHit): string {
+function renderContent(h: RecallHit, maxChars: number): string {
   if (h.type === "episode") {
     try {
       const e = JSON.parse(h.content) as { situation?: string; action_taken?: string; outcome?: string; evidence?: string };
       const parts = [e.situation ?? "", e.action_taken ? `→ ${e.action_taken}` : "", e.outcome ? `(outcome: ${e.outcome}${e.evidence ? `; ${e.evidence}` : ""})` : ""];
-      return truncate(parts.filter(Boolean).join(" ").replace(/\s+/g, " "), MAX_CONTENT_CHARS);
+      return truncate(parts.filter(Boolean).join(" ").replace(/\s+/g, " "), maxChars);
     } catch { /* fall through to raw */ }
   }
-  return truncate(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
+  return truncate(h.content.replace(/\s+/g, " "), maxChars);
 }
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
@@ -89,9 +123,10 @@ function renderSources(h: RecallHit): string {
 }
 
 export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {
-  const usable = hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0);
+  const usable = orderByScore(hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0));
   if (usable.length === 0) return "";
-  const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)}${renderSources(h)} (${h.id})`);
+  const budgets = contentBudgets(usable);
+  const lines = usable.map((h, i) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h, budgets[i] ?? MAX_CONTENT_CHARS)}${renderSources(h)} (${h.id})`);
   return [
     `## Memory recall — ${repo} (automatic, backant-memory)`,
     "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.",
