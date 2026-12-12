@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { writeStm } from "../tools/memory/write-stm.js";
+import { CAPTURE_ROW_CAP, captureIdsToArchive } from "../memory/decay.js";
+import type { MemoryDb } from "../memory/libsql-db.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
@@ -78,6 +80,31 @@ export function takeReads(dir: string, sessionId: string): string[] {
   } catch { return []; }
 }
 
+/**
+ * Archive older auto-captures so one repo keeps at most `cap` of them.
+ * The periodic decay sweep never runs on the learn-from-doing path, so without
+ * this the store grows by one row every finished task.
+ */
+export async function enforceCaptureCap(
+  db: MemoryDb,
+  repo: string,
+  keepId: string,
+  cap = CAPTURE_ROW_CAP,
+): Promise<string[]> {
+  const rows = await db.all<{ id: string; created: string }>(
+    `SELECT id, created FROM memory
+      WHERE repo = ? AND type = 'observation' AND sources LIKE '%"capture:stop"%'`,
+    [repo],
+  );
+  const drop = captureIdsToArchive(rows, cap, keepId);
+  if (drop.length === 0) return [];
+  await db.batch(drop.flatMap((id) => [
+    { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
+    { sql: "DELETE FROM memory WHERE id = ?", args: [id] },
+  ]));
+  return drop;
+}
+
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {
   const a = neutralize(answer);
@@ -103,7 +130,8 @@ async function work(input: StopInput): Promise<void> {
   const cwd = input.cwd ?? process.cwd();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
-  await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
+  const written = await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
+  await enforceCaptureCap(ctx.db, ctx.repo, written.id);
   await ctx.db.close();
 }
 
