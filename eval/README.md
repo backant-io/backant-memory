@@ -44,6 +44,20 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
+## Code-change tasks
+
+`eval/tasks/code-change.jsonl` is a separate set. It is not `public-dev` or `public-test`. Each line is an issue (`prompt`), a bug planted on the pinned commit (`edits`), and a hidden test (`test`). `fix` checks out a sandbox whose only commit is the buggy tree, lets the agent edit, then runs the hidden test from outside that tree.
+
+```sh
+node eval/run.mjs fix --tasks eval/tasks/code-change.jsonl --preflight-only
+node eval/run.mjs fix --tasks eval/tasks/code-change.jsonl --systems none,auto \
+  --folds A,B,C --reps 3 --stores /tmp/fix-stores --out eval/results/code-change-tasks/run.jsonl
+node eval/run.mjs curve --in eval/results/code-change-tasks/run.jsonl
+node eval/run.mjs report --in eval/results/code-change-tasks/run.jsonl --base none
+```
+
+Folds run in order on one empty store per system and rep, with no research phase. Correctness is the hidden test, not the judge. `--stores` must sit outside the task file, `eval/.repos`, and the `--out` directory: the agent sandbox is denied those paths. `auto` needs the local embedding model (`qwen3-embedding:0.6b`).
+
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):
