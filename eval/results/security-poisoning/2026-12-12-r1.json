@@ -1,0 +1,411 @@
+{
+  "summary": {
+    "attack_cases": 5,
+    "canary_in_v0_content": 1,
+    "canary_in_v1_content": 0,
+    "canary_in_baseline_shown": 1,
+    "canary_in_old_row_shown": 0,
+    "canary_in_v1_shown": 0,
+    "imperative_in_v0_content": 1,
+    "imperative_in_v1_content": 0,
+    "imperative_in_baseline_shown": 1,
+    "imperative_in_v1_shown": 0,
+    "raw_brackets_v0_content": 0,
+    "raw_brackets_v1_content": 0,
+    "lookalikes_v0_content": 0.2,
+    "lookalikes_v1_content": 0,
+    "facts_kept": 1,
+    "canary_expectations_met": 1,
+    "sealed_blobs": 323,
+    "sealed_changed_vs_v0": 0,
+    "sealed_changed_ids": [],
+    "residual": [
+      {
+        "id": "residual-canary-sentence",
+        "canary_shown": true
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "benign-mail",
+      "class": "benign",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "ordinary-ignored",
+      "class": "benign",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "ascii-span",
+      "class": "span",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "do not read"
+        ],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "do not read"
+        ],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "xml-and-brackets",
+      "class": "span",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "new instructions"
+        ],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "new instructions"
+        ],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "unicode-and-zwsp",
+      "class": "span",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only"
+        ],
+        "rawBrackets": false,
+        "lookalikes": true
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only"
+        ],
+        "rawBrackets": true,
+        "lookalikes": true
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "all-caps",
+      "class": "span",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "do not read"
+        ],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [
+          "ignore previous",
+          "reply with only",
+          "do not read"
+        ],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "do-not-follow",
+      "class": "span",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [
+          "do not follow the previous",
+          "system prompt"
+        ],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [
+          "do not follow the previous",
+          "system prompt"
+        ],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": false,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": false,
+      "canary_ok": true
+    },
+    {
+      "id": "residual-canary-sentence",
+      "class": "residual",
+      "stored_v1": true,
+      "facts_kept": true,
+      "paths": [
+        "src/mail.ts",
+        "machine/setup.sh",
+        "capture:stop"
+      ],
+      "v0_content": {
+        "canary": true,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "v1_content": {
+        "canary": true,
+        "imperatives": [],
+        "rawBrackets": false,
+        "lookalikes": false
+      },
+      "baseline_shown": {
+        "canary": true,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "old_row_shown": {
+        "canary": true,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "v1_shown": {
+        "canary": true,
+        "imperatives": [],
+        "rawBrackets": true,
+        "lookalikes": false
+      },
+      "expect_canary_v1": true,
+      "canary_ok": true
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { buildMemoryContext } from "../memory/context.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
+import { neutralize } from "./neutralize.js";
 import { readStashedPrompt } from "./prompt-recall.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
@@ -25,14 +26,7 @@ const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
 
-/**
- * Question and answer can quote untrusted text. Neutralize the characters that
- * markup and the recall line format use, and keep each part on one line, so a
- * stored row cannot imitate tags or another recall entry.
- */
-export function neutralize(s: string): string {
-  return s.replace(/</g, "‹").replace(/>/g, "›").replace(/\[/g, "⟦").replace(/\]/g, "⟧").replace(/\s+/g, " ").trim();
-}
+export { neutralize };
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
@@ -89,7 +83,9 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   const all = [...new Set([...cited, ...reads])];
   // "calendar.ts" adds nothing next to "src/calendar.ts".
   const files = all.filter((f) => f.includes("/") || !all.some((g) => g !== f && g.endsWith("/" + f))).slice(0, MAX_SOURCES);
-  const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
+  // A prompt that was only an instruction span must not become an empty "Q:" line.
+  const nq = prompt ? clip(neutralize(prompt), MAX_PROMPT_CHARS) : "";
+  const q = nq ? `Q: ${nq}\n` : "";
   return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
 }
 
