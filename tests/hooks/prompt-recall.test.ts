@@ -81,6 +81,17 @@ describe("formatPromptRecall", () => {
     expect(out).toContain("[auto-captured answer (unverified); src: src/a.ts]");
     expect(out).not.toContain("capture:stop");
   });
+  it("hides line and file hashes, and names a drifted range", () => {
+    // WHY: a fresh capture must inject the same file list as before; only a
+    // cited range whose text changed tells the agent to re-read.
+    const fresh = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:stop", "span:src/a.ts:2-2:0123456789abcdef", "blob:src/a.ts:0123456789abcdef"] })], NOW);
+    const plain = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:stop"] })], NOW);
+    expect(fresh).toBe(plain);
+    const stale = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:stop", "span:src/a.ts:2-2:0123456789abcdef", "stale:src/a.ts:2-2"] })], NOW);
+    expect(stale).toContain("stale src/a.ts:2-2 — re-read");
+    expect(stale).not.toContain("span:");
+    expect(stale).not.toContain("0123456789abcdef");
+  });
   it("returns empty for no hits and truncates long content", () => {
     expect(formatPromptRecall("o/r", [], NOW)).toBe("");
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
