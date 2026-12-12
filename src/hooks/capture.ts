@@ -23,6 +23,10 @@ const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
+// Recall shows ~900 characters of a row. Steps go before the answer so a later
+// task still sees the commands; a long answer would otherwise cut them off.
+const MAX_STEPS = 4;
+const MAX_STEP_CHARS = 140;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
 
 /**
@@ -46,6 +50,83 @@ export function citedFiles(answer: string): string[] {
     if (out.length >= MAX_SOURCES) break;
   }
   return out;
+}
+
+// ---- commands that worked (PostToolUse on the shell tool) -----------------------
+// A later task in the same area should repeat the search or test that already
+// succeeded, not explore again. Grok's PostToolUse delivers only the shell
+// tool, including when the exit code is non-zero, so failures must be dropped
+// here. Off unless BACKANT_CAPTURE_PROCEDURES=1, so the plain capture stays put.
+
+const SHELL_TOOLS = new Set(["bash", "shell", "run_terminal_cmd", "run_terminal_command"]);
+// Search, test, and build only. ls/pwd/cat are not a procedure.
+const PROCEDURE_CMD = /^(git\s+(grep|show)\b|rg\b|grep\b|npm\s+(test|run)\b|pnpm\s+(test|run)\b|yarn\s+(test|run)\b|pytest\b|python\s+-m\s+pytest\b|cargo\s+(test|build|check)\b|go\s+test\b|make\b|ctest\b|bun\s+test\b)/;
+
+export function proceduresEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BACKANT_CAPTURE_PROCEDURES === "1";
+}
+
+/** True when a shell result is a success. A missing body counts as success:
+ *  a zero exit is often omitted, while failures carry a code or a failure object. */
+export function shellSucceeded(response: unknown): boolean {
+  if (response == null || response === "") return true;
+  if (typeof response === "string") {
+    const m = response.match(/\bexit(?:[ _-]?code)?:\s*(-?\d+)/i);
+    if (m) return Number(m[1]) === 0;
+    if (/\b(command not found|permission denied|no such file)\b/i.test(response)) return false;
+    return true;
+  }
+  if (typeof response !== "object") return false;
+  const r = response as Record<string, unknown>;
+  if (r.is_error === true || r.isError === true || r.type === "error") return false;
+  const result = r.result && typeof r.result === "object" ? r.result as Record<string, unknown> : null;
+  if (result?.failure || result?.spawnError) return false;
+  const success = result?.success && typeof result.success === "object" ? result.success as Record<string, unknown> : null;
+  const code = r.exit_code ?? r.exitCode ?? result?.exit_code ?? result?.exitCode ?? success?.exitCode ?? success?.exit_code;
+  if (typeof code === "number") return code === 0;
+  if (typeof code === "string" && /^-?\d+$/.test(code)) return Number(code) === 0;
+  return true;
+}
+
+/** One shell command worth recalling, or null. Quoted regexes may contain `|`;
+ *  an unquoted pipe, `;`, or `&&` is a second command and is not stored. */
+export function procedureStep(tool: string, input: Record<string, unknown> | null | undefined, response?: unknown): string | null {
+  if (!SHELL_TOOLS.has(tool.toLowerCase())) return null;
+  if (!shellSucceeded(response)) return null;
+  const raw = input?.command ?? input?.cmd;
+  if (typeof raw !== "string") return null;
+  let cmd = raw.replace(/\s+/g, " ").trim();
+  const cd = cmd.match(/^cd\s+\S+\s+&&\s+(.+)$/);
+  if (cd) cmd = cd[1]!.trim();
+  const bare = cmd.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+  if (/[;&`$<>|]/.test(bare)) return null;
+  if (!PROCEDURE_CMD.test(cmd)) return null;
+  return clip(cmd, MAX_STEP_CHARS);
+}
+
+export function formatSteps(steps: string[]): string {
+  const out: string[] = [];
+  for (const s of steps) {
+    const n = clip(neutralize(s), MAX_STEP_CHARS);
+    if (n && !out.includes(n)) out.push(n);
+    if (out.length >= MAX_STEPS) break;
+  }
+  return out.length ? `Steps: ${out.join(" ; ")}` : "";
+}
+
+const cmdsPath = (dir: string, sessionId: string) => join(dir, ".prompt-recall", sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".cmds");
+
+export function recordCommand(dir: string, sessionId: string, command: string): void {
+  try { mkdirSync(join(dir, ".prompt-recall"), { recursive: true }); appendFileSync(cmdsPath(dir, sessionId), command + "\n"); } catch { /* best-effort */ }
+}
+
+export function takeCommands(dir: string, sessionId: string): string[] {
+  try {
+    const p = cmdsPath(dir, sessionId);
+    const out = readFileSync(p, "utf8").split("\n").map((s) => s.trim()).filter(Boolean);
+    rmSync(p, { force: true });
+    return out;
+  } catch { return []; }
 }
 
 // ---- files the task read (PostToolUse on Read/Grep/Glob) ------------------------
@@ -79,7 +160,7 @@ export function takeReads(dir: string, sessionId: string): string[] {
 }
 
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
-export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {
+export function buildCapture(prompt: string | null, answer: string, reads: string[] = [], steps: string[] = []): { content: string; sources: string[] } | null {
   const a = neutralize(answer);
   if (a.length < MIN_ANSWER_CHARS) return null;
   const cited = citedFiles(answer);
@@ -88,17 +169,45 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   const all = [...new Set([...cited, ...reads])];
   // "calendar.ts" adds nothing next to "src/calendar.ts".
   const files = all.filter((f) => f.includes("/") || !all.some((g) => g !== f && g.endsWith("/" + f))).slice(0, MAX_SOURCES);
-  const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
-  return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
+  const parts: string[] = [];
+  if (prompt) parts.push(`Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}`);
+  const stepLine = formatSteps(steps);
+  // Steps before the answer: recall keeps the front of the row.
+  if (stepLine) parts.push(stepLine);
+  parts.push(`A: ${clip(a, MAX_ANSWER_CHARS)}`);
+  return { content: parts.join("\n"), sources: [...files, "capture:stop"] };
 }
 
-interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
+interface StopInput {
+  session_id?: string;
+  cwd?: string;
+  last_assistant_message?: string;
+  stop_hook_active?: boolean;
+  hook_event_name?: string;
+  hookEventName?: string;
+  reason?: string;
+  tool_name?: string;
+  tool_input?: Record<string, unknown>;
+  tool_response?: unknown;
+  toolResult?: unknown;
+  steps?: string[];
+}
+
+function isPostToolUse(input: StopInput): boolean {
+  return input.hook_event_name === "PostToolUse" || input.hookEventName === "postToolUse";
+}
 
 async function work(input: StopInput): Promise<void> {
   if (input.stop_hook_active || !input.last_assistant_message) return;
+  // Grok also fires Stop at session end (channel_closed / shutdown). That second
+  // write would be a newer row without the commands the turn-end write stored.
+  if (input.reason && input.reason !== "end_turn") return;
   const paths = resolvePaths();
   const sid = input.session_id ?? "unknown";
-  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid));
+  const steps = Array.isArray(input.steps)
+    ? input.steps.filter((s): s is string => typeof s === "string")
+    : (proceduresEnabled() ? takeCommands(paths.dbDir, sid) : []);
+  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid), steps);
   if (!row) return;
   const cwd = input.cwd ?? process.cwd();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
@@ -128,13 +237,25 @@ if (isHookEntry("capture")) {
     try {
       const raw = (await readStdin()) || "{}";
       const input = JSON.parse(raw) as StopInput;
-      // PostToolUse: only note the path (fast, in-process), no worker.
-      if (input.hook_event_name === "PostToolUse") {
+      const paths = resolvePaths();
+      const sid = input.session_id ?? "unknown";
+      // PostToolUse: note the path, and (when enabled) a shell command that
+      // succeeded. Fast, in-process, no worker. Print nothing: stdout would
+      // replace the tool result the model sees.
+      if (isPostToolUse(input)) {
         const p = touchedPath(input.cwd ?? process.cwd(), input.tool_name ?? "", input.tool_input ?? {});
-        if (p) recordRead(resolvePaths().dbDir, input.session_id ?? "unknown", p);
+        if (p) recordRead(paths.dbDir, sid, p);
+        if (proceduresEnabled()) {
+          const step = procedureStep(input.tool_name ?? "", input.tool_input ?? {}, input.tool_response ?? input.toolResult);
+          if (step) recordCommand(paths.dbDir, sid, step);
+        }
         process.exit(0);
       }
-      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: raw } });
+      // Leave the command list for the real turn end. A continuation
+      // (stop_hook_active) or the session-end Stop must not consume it.
+      if (input.stop_hook_active || (input.reason && input.reason !== "end_turn") || !input.last_assistant_message) process.exit(0);
+      if (proceduresEnabled()) input.steps = takeCommands(paths.dbDir, sid);
+      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: JSON.stringify(input) } });
       child.unref();
     } catch { /* never fail the hook */ }
     process.exit(0);

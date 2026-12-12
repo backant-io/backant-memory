@@ -394,6 +394,15 @@ function systemArm(name, store) {
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
       return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
     }
+    // auto, plus commands that exited 0 (search / test / build) stored as Steps.
+    // Grok delivers PostToolUse for the shell tool only, and a matcher of Read
+    // matches nothing there, so this arm matches the shell tool by name.
+    // Bash also matches grok's run_terminal_command (hook alias).
+    case "proc": {
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9", BACKANT_CAPTURE_PROCEDURES: "1" };
+      const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
+      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }, { matcher: "Bash|Shell|run_terminal_command|run_terminal_cmd", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+    }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {
       const dir = join(store, "automem");
