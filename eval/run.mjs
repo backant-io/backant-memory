@@ -13,7 +13,8 @@
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { grokCompactPercentFromSettings, parseWindowModifier } from "./grok-compact.mjs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,13 +66,10 @@ const VARIANTS = args.variants ? JSON.parse(args.variants) : {};
 
 function arm(spec) {
   // Modifiers after "+": w<N> = autoCompactWindow N (compact early, as a smaller window would).
-  const [core, ...mods] = spec.split("+");
+  const { core, autoCompactWindow } = parseWindowModifier(spec);
   const [name, variant] = core.split(":");
   const settings = {};
-  for (const m of mods) {
-    if (/^w\d+$/.test(m)) settings.autoCompactWindow = Number(m.slice(1));
-    else throw new Error(`unknown arm modifier ${m}`);
-  }
+  if (autoCompactWindow != null) settings.autoCompactWindow = autoCompactWindow;
   const v = variant ? VARIANTS[variant] : null;
   if (variant && !v) throw new Error(`unknown variant ${variant}`);
   const dist = resolve(v?.dist ?? args.dist ?? join(ROOT, "dist"));
@@ -84,9 +82,12 @@ function arm(spec) {
   const memMcp = { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env: memEnv(port) } };
   const arms = {
     none: { hooks: {}, mcp: {}, tools: READ_TOOLS },
-    mem: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
+    // PostCompact clears hits the model already saw (compaction dropped them) and
+    // stashes a short file map. PostToolUse injects that map: Grok delivers
+    // PostToolUse additionalContext and discards PostCompact stdout.
+    mem: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")], PostCompact: [hook("prompt-recall.js")], PostToolUse: [hook("prompt-recall.js")] }, mcp: memMcp, tools: [...READ_TOOLS, "mcp__backant-memory"] },
     // Recall injected by the hooks only, no MCP tool list on every turn (read-only agents).
-    hooks: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: {}, tools: READ_TOOLS },
+    hooks: { hooks: { SessionStart: [startHook("session-start-recall.js")], UserPromptSubmit: [hook("prompt-recall.js")], PostCompact: [hook("prompt-recall.js")], PostToolUse: [hook("prompt-recall.js")] }, mcp: {}, tools: READ_TOOLS },
     // Per-prompt recall only, no MCP tool list and no digest: the leanest recall.
     phook: { hooks: { UserPromptSubmit: [hook("prompt-recall.js")] }, mcp: {}, tools: READ_TOOLS },
     // Per-prompt recall only / session-start digest only: which half pays?
@@ -136,22 +137,32 @@ function writeGrokHome(dir, a) {
     }
     writeFileSync(join(home, "config.toml"), toml);
   }
+  // Env GROK_AUTO_COMPACT_THRESHOLD_PERCENT wins over this; the file keeps the
+  // same value for a resumed process that inspects the home.
+  const pct = grokCompactPercentFromSettings(a.settings);
+  if (pct != null) {
+    const toml = readFileSync(join(home, "config.toml"), "utf8");
+    writeFileSync(join(home, "config.toml"), `${toml}\n[session]\nauto_compact_threshold_percent = ${pct}\n`);
+  }
   return home;
 }
 
 // Grok currently discards UserPromptSubmit additionalContext (documented limit).
 // Run the same hook commands the arm would, and fold their context into the prompt
 // so recall is still measured. Stop/PostToolUse hooks still run inside grok.
-function collectGrokPromptContext(a, task, cwd) {
+function collectGrokPromptContext(a, task, cwd, sessionId = "eval") {
   const groups = a.hooks?.UserPromptSubmit ?? [];
   const chunks = [];
+  // The same id the in-process PostCompact hook writes. A chain step after the
+  // first passes the resumed session so the file map and the cleared hit set
+  // are the ones compaction just updated. The first step has no id yet.
   const payload = JSON.stringify({
     hook_event_name: "UserPromptSubmit",
     hookEventName: "user_prompt_submit",
     prompt: task.prompt,
     cwd,
-    session_id: "eval",
-    sessionId: "eval",
+    session_id: sessionId,
+    sessionId,
   });
   for (const g of groups) for (const h of g.hooks ?? []) {
     if (h.type && h.type !== "command") continue;
@@ -215,6 +226,33 @@ function grokToolArgs(a) {
   return argv;
 }
 
+function contextWindowOf(j) {
+  const mu = j?.modelUsage;
+  if (!mu || typeof mu !== "object") return null;
+  for (const v of Object.values(mu)) {
+    const w = v?.contextWindow;
+    if (Number.isFinite(w)) return w;
+  }
+  return null;
+}
+
+/** Checkpoint dirs Grok writes under GROK_HOME/sessions when it compacts. */
+function countCompactions(home) {
+  const root = join(home, "sessions");
+  if (!existsSync(root)) return 0;
+  let n = 0;
+  const walk = (d) => {
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, ent.name);
+      if (!ent.isDirectory()) continue;
+      if (ent.name === "compaction_checkpoints") n += readdirSync(p).length;
+      else walk(p);
+    }
+  };
+  try { walk(root); } catch { /* unreadable session dir */ }
+  return n;
+}
+
 async function runOne(task, armName, rep, chain = null, armObj = null) {
   const a = armObj ?? arm(armName);
   // Fail loud: a memory arm without its daemon silently degrades to the cold
@@ -231,14 +269,18 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       stderr: "native arm is Claude Code auto-memory; skipped under EVAL_AGENT=grok",
     };
   }
-  const dir = mkdtempSync(join(tmpdir(), "memeval-"));
+  // A chain reuses one directory so GROK_HOME/sessions survives --resume.
+  // A fresh home per step deletes the session before the next prompt.
+  const dir = chain?.home ?? mkdtempSync(join(tmpdir(), "memeval-"));
+  const keepDir = Boolean(chain?.home);
   const cwd = repoCwd(task);
   const started = Date.now();
   let prompt = task.prompt;
   let argv, bin, env;
+  const compactPercent = grokCompactPercentFromSettings(a.settings);
   if (EVAL_AGENT === "grok") {
     const home = writeGrokHome(dir, a);
-    const injected = collectGrokPromptContext(a, task, cwd);
+    const injected = collectGrokPromptContext(a, task, cwd, chain?.resume ?? "eval");
     if (injected) prompt = `${injected}\n\n---\n\n${task.prompt}`;
     argv = [
       "-p", prompt,
@@ -251,7 +293,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     ];
     bin = "grok";
     // Only relocate Grok's own home; keep real HOME so node/uvx/ollama still work.
-    env = { ...process.env, ...a.env, GROK_HOME: home };
+    env = { ...process.env, ...a.env, GROK_HOME: home, ...(compactPercent != null ? { GROK_AUTO_COMPACT_THRESHOLD_PERCENT: String(compactPercent) } : {}) };
   } else {
     const mcpPath = join(dir, "mcp.json");
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
@@ -278,10 +320,12 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     const kill = setTimeout(() => p.kill("SIGTERM"), Number(args.timeout ?? 600) * 1000);
     p.on("close", (code) => {
       clearTimeout(kill);
-      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+      const compactions = EVAL_AGENT === "grok" ? countCompactions(join(dir, "grok-home")) : 0;
+      if (!keepDir) try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       let j = null;
       try { j = JSON.parse(out); } catch { /* fall through */ }
       const u = parseUsage(j);
+      const contextWindow = contextWindowOf(j);
       done({
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
@@ -291,6 +335,9 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
         duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
         denials: (j?.permission_denials ?? []).length,
         result: u.result, stderr: u.is_error ? String(j?.message ?? j?.error ?? err).slice(-2000) : undefined,
+        ...(compactPercent != null ? { compact_percent: compactPercent } : {}),
+        ...(compactions ? { compactions } : {}),
+        ...(contextWindow != null ? { context_window: contextWindow } : {}),
       });
     });
   });
@@ -321,6 +368,20 @@ async function cmdRun() {
 // Real sessions run many prompts in one growing context. A chain runs the tasks
 // of one repo as consecutive prompts of ONE session (--resume), so context grows
 // and early compaction (+w<N>) and memory can be compared on whole sessions.
+const CHAIN_SYSTEMS = new Set(["none", "log", "kg", "basic", "backant", "auto", "native"]);
+
+// A chain arm is either a passes system (own empty store: none, auto, …) or a
+// frozen-store arm (mem, hooks, …). +w<N> sets autoCompactWindow on either.
+function chainArm(spec, store) {
+  const { core, autoCompactWindow } = parseWindowModifier(spec);
+  const name = core.split(":")[0];
+  if (!CHAIN_SYSTEMS.has(name)) return arm(spec);
+  const a = systemArm(name, store);
+  const settings = { ...(a.settings ?? {}) };
+  if (autoCompactWindow != null) settings.autoCompactWindow = autoCompactWindow;
+  return { ...a, settings };
+}
+
 async function cmdChain() {
   const tasks = readJsonl(args.tasks).filter((t) => !args.only || args.only.split(",").includes(t.id));
   const chains = new Map();
@@ -332,6 +393,7 @@ async function cmdChain() {
   const arms = String(args.arms ?? "none,mem").split(",");
   const reps = Number(args.reps ?? 1);
   const out = args.out;
+  const storeRoot = resolve(args.stores ?? join(tmpdir(), "memeval-stores"));
   const done = new Set(readJsonl(out).filter((r) => r.ok && r.chain).map((r) => `${r.chain}|${r.arm}|${r.rep}|${r.step}`));
   const jobs = [];
   for (let rep = 0; rep < reps; rep++) for (const [id, ts] of chains) for (const a of arms) jobs.push([id, ts, a, rep]);
@@ -340,13 +402,19 @@ async function cmdChain() {
     while (i < jobs.length) {
       const [id, ts, a, rep] = jobs[i++];
       if (ts.every((t, step) => done.has(`${id}|${a}|${rep}|${step}`))) continue;
-      let resume = null;
-      for (let step = 0; step < ts.length; step++) {
-        const r = await runOne(ts[step], a, rep, { id, step, resume });
-        appendFileSync(out, JSON.stringify(r) + "\n");
-        process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`);
-        if (!r.ok || !r.session_id) break;
-        resume = r.session_id;
+      const home = mkdtempSync(join(tmpdir(), "memchain-"));
+      const armObj = chainArm(a, join(storeRoot, a.replace(/[^\w.+-]+/g, "_"), String(rep)));
+      try {
+        let resume = null;
+        for (let step = 0; step < ts.length; step++) {
+          const r = await runOne(ts[step], a, rep, { id, step, resume, home }, armObj);
+          appendFileSync(out, JSON.stringify(r) + "\n");
+          process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}${r.compactions ? ` compact=${r.compactions}` : ""}\n`);
+          if (!r.ok || !r.session_id) break;
+          resume = r.session_id;
+        }
+      } finally {
+        try { rmSync(home, { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
   }));
@@ -392,7 +460,7 @@ function systemArm(name, store) {
     case "auto": {
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
-      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read|read_file", ...hook("capture.js") }, hook("prompt-recall.js")], PostCompact: [hook("prompt-recall.js")], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
     }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {
