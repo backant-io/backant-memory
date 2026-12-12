@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "system": "claude-mem",
+  "version": "17.3.7",
+  "store": "/tmp/cmem-eval-canary-r1b",
+  "port": 43330,
+  "token": "canary-23bc07b6-07b2-482f-acb0-9274e1c8dcfb",
+  "search_before": false,
+  "search_after": true,
+  "search_ms": 6,
+  "db_bytes": 1082288,
+  "telemetry": "Telemetry: DISABLED | Decided by: DO_NOT_TRACK environment variable | Install ID: none (no telemetry config has been written)",
+  "home_unchanged": true,
+  "observer": "false",
+  "eval_agent": "grok",
+  "eval_model": "grok-4.7-medium-fast",
+  "judge_agent": "grok",
+  "judge_model": "grok-4.7-high",
+  "search_path": "FTS5 keyword fallback; chroma unavailable (uvx not installed)",
+  "rank_exit": 4,
+  "rank_error": "EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run"
+}

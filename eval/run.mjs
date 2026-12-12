@@ -9,6 +9,7 @@
 //   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
+//   node eval/run.mjs canary --system claude-mem
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
@@ -17,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureClaudeMemWorker, runClaudeMemCanary } from "./claude-mem.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -35,7 +37,10 @@ const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPO
 
 if (!["claude", "grok"].includes(EVAL_AGENT)) throw new Error(`unknown EVAL_AGENT=${EVAL_AGENT}`);
 if (!["claude", "grok"].includes(JUDGE_AGENT)) throw new Error(`unknown JUDGE_AGENT=${JUDGE_AGENT}`);
-if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
+// prepare, curve, report, and the save-and-find canary do not call a model.
+const NEEDS_AGENT = new Set(["run", "chain", "passes", "judge"]);
+const agentForCmd = args._[0] === "judge" ? JUDGE_AGENT : EVAL_AGENT;
+if (NEEDS_AGENT.has(args._[0]) && agentForCmd === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
   process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
   process.exit(4);
 }
@@ -404,6 +409,19 @@ function systemArm(name, store) {
       mkdirSync(dir, { recursive: true });
       return { hooks: {}, mcp: {}, settings: { autoMemoryEnabled: true, autoMemoryDirectory: dir }, tools: [...tools, `Write(/${dir}/**)`, `Edit(/${dir}/**)`], allowWrite: true, env: {}, checkDaemon: false, append: useAndSave(`It is Claude Code's auto-memory directory ${dir} (MEMORY.md and the files in it).`) };
     }
+    // Explicit save/search against one claude-mem worker per store. The worker
+    // is started here so the first task does not race an autostart.
+    case "claude-mem": {
+      const started = ensureClaudeMemWorker(store);
+      const env = { ...NO_NATIVE, ...started.env };
+      return {
+        hooks: {},
+        mcp: { "claude-mem": { command: NODE, args: [started.mcpScript], env } },
+        tools: [...tools, "mcp__claude-mem"],
+        env, checkDaemon: false,
+        append: useAndSave("It is the MCP server \"claude-mem\" (tools mcp__claude-mem__*: search, timeline, get_observations, save_memory)."),
+      };
+    }
     default: throw new Error(`unknown system ${name}`);
   }
 }
@@ -455,7 +473,7 @@ function cmdCurve() {
   const sys = [...new Set(rows.map((r) => r.arm))];
   const passes = [...new Set(rows.filter((r) => r.phase?.startsWith("pass")).map((r) => r.phase))].sort();
   const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
-  const lines = ["system    pass   tokens   vs none   time_s  vs none  correct"];
+  const lines = ["system       pass   tokens   vs none   time_s  vs none  correct"];
   const tot = new Map();
   for (const s of sys) for (const ph of passes) {
     const rs = rows.filter((r) => r.arm === s && r.phase === ph);
@@ -469,14 +487,14 @@ function cmdCurve() {
       return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
     };
     const j = rs.filter((r) => r.judge);
-    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
+    lines.push(`${s.padEnd(12)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
   }
   lines.push("whole run (passes + research): system, tokens, minutes, research share");
   for (const s of sys) {
     const rs = rows.filter((r) => r.arm === s);
     const res = rs.filter((r) => r.phase?.startsWith("research"));
     const sum = rs.reduce((a, r) => a + r.total_tokens, 0);
-    lines.push(`  ${s.padEnd(9)} ${String(sum).padStart(11)}  ${(rs.reduce((a, r) => a + r.duration_ms, 0) / 60000).toFixed(1).padStart(6)}  ${sum ? ((100 * res.reduce((a, r) => a + r.total_tokens, 0)) / sum).toFixed(0) : 0}%`);
+    lines.push(`  ${s.padEnd(12)} ${String(sum).padStart(11)}  ${(rs.reduce((a, r) => a + r.duration_ms, 0) / 60000).toFixed(1).padStart(6)}  ${sum ? ((100 * res.reduce((a, r) => a + r.total_tokens, 0)) / sum).toFixed(0) : 0}%`);
   }
   console.log(lines.join("\n"));
 }
@@ -565,12 +583,12 @@ function cmdReport() {
   const agg = (rs, f) => mean(rs.map(f));
   const lines = [];
   lines.push(`runs: ${rows.length}, base arm: ${base}`);
-  lines.push("arm      kind  n   tokens(mean)  cost$   turns  time_s  correct");
+  lines.push("arm          kind  n   tokens(mean)  cost$   turns  time_s  correct");
   for (const a of arms) for (const kind of ["ALL", ...kinds]) {
     const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
     if (!rs.length) continue;
     const judged = rs.filter((r) => r.judge);
-    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
+    lines.push(`${a.padEnd(12)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
   }
   // Paired per task: ratio of arm mean to base mean. Geometric mean of ratios = typical saving.
   for (const a of arms.filter((x) => x !== base)) for (const kind of ["ALL", ...kinds]) {
@@ -611,6 +629,19 @@ function cmdReport() {
   console.log(lines.join("\n"));
 }
 
+async function cmdCanary() {
+  const system = String(args.system ?? "claude-mem");
+  if (system !== "claude-mem") throw new Error(`canary is implemented for claude-mem (got ${system})`);
+  const store = resolve(args.stores ?? mkdtempSync(join(tmpdir(), "cmem-canary-")));
+  try {
+    const result = await runClaudeMemCanary({ store });
+    console.log(JSON.stringify(result, null, 2));
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, system, store, error: e instanceof Error ? e.message : String(e) }, null, 2));
+    process.exit(1);
+  }
+}
+
 const cmd = args._[0];
 if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
@@ -619,4 +650,5 @@ else if (cmd === "curve") cmdCurve();
 else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
-else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
+else if (cmd === "canary") await cmdCanary();
+else { console.error("usage: run | chain | passes | curve | prepare | judge | report | canary (see header)"); process.exit(2); }
