@@ -251,7 +251,9 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     ];
     bin = "grok";
     // Only relocate Grok's own home; keep real HOME so node/uvx/ollama still work.
-    env = { ...process.env, ...a.env, GROK_HOME: home };
+    // Stop does not share the prompt-hook session id. Pass the task text so the
+    // capture can pair the question, including a failed attempt, with the answer.
+    env = { ...process.env, ...a.env, GROK_HOME: home, BACKANT_CAPTURE_PROMPT: task.prompt };
   } else {
     const mcpPath = join(dir, "mcp.json");
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
@@ -389,10 +391,27 @@ function systemArm(name, store) {
     // Learn from doing: recall arrives with the prompt, a Stop hook stores each
     // finished answer that cites repo files. No MCP tool list, no instruction,
     // so the agent spends no turns on memory.
-    case "auto": {
-      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+    // "fail" is the same path plus failure lessons (error -> files not to open again).
+    // INLINE writes the row before the hook returns, so the next fold can recall it.
+    case "auto":
+    case "fail": {
+      const env = {
+        ...NO_NATIVE,
+        BACKANT_MEMORY_HOME: store,
+        BACKANT_MEMORY_PORT: "9",
+        BACKANT_CAPTURE_INLINE: "1",
+        ...(name === "fail" ? { BACKANT_CAPTURE_FAILURES: "1" } : {}),
+      };
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
-      return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
+      const capture = hook("capture.js");
+      return {
+        hooks: {
+          UserPromptSubmit: [hook("prompt-recall.js", 30)],
+          PostToolUse: [{ matcher: "Read", ...capture }, { matcher: "read_file", ...capture }],
+          Stop: [hook("capture.js", 60)],
+        },
+        mcp: {}, tools, env, checkDaemon: false,
+      };
     }
     // Claude Code's own auto-memory, in a directory of its own; it may write only there.
     case "native": {
