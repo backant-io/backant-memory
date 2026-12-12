@@ -1,0 +1,2921 @@
+{
+  "model": "qwen3-embedding:0.6b",
+  "k": 4,
+  "weights": {
+    "shipped": {
+      "bm25": 0.4,
+      "cos": 0.4,
+      "weight": 0.1,
+      "recency": 0.05,
+      "verdict": 0.05
+    },
+    "bm25": {
+      "bm25": 0.7,
+      "cos": 0.2,
+      "weight": 0.05,
+      "recency": 0.025,
+      "verdict": 0.025
+    },
+    "cos": {
+      "bm25": 0.2,
+      "cos": 0.7,
+      "weight": 0.05,
+      "recency": 0.025,
+      "verdict": 0.025
+    },
+    "lexical": {
+      "bm25": 0.9,
+      "cos": 0.1,
+      "weight": 0,
+      "recency": 0,
+      "verdict": 0
+    },
+    "semantic": {
+      "bm25": 0.1,
+      "cos": 0.9,
+      "weight": 0,
+      "recency": 0,
+      "verdict": 0
+    }
+  },
+  "pools": [
+    1,
+    2,
+    3,
+    6,
+    50
+  ],
+  "scenarios": {
+    "pass2": {
+      "agg": {
+        "shipped": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "bm25": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "cos": {
+          "n": 12,
+          "top1": 8,
+          "hit": 12,
+          "mrr": 0.806
+        },
+        "lexical": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "semantic": {
+          "n": 12,
+          "top1": 9,
+          "hit": 12,
+          "mrr": 0.861
+        }
+      },
+      "pools": {
+        "1": {
+          "n": 12,
+          "top1": 7,
+          "hit": 10,
+          "mrr": 0.708
+        },
+        "2": {
+          "n": 12,
+          "top1": 7,
+          "hit": 11,
+          "mrr": 0.722
+        },
+        "3": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "6": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "50": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        }
+      },
+      "differFromShipped": {
+        "bm25": 0,
+        "cos": 2,
+        "lexical": 0,
+        "semantic": 5
+      },
+      "n": 12,
+      "detail": [
+        {
+          "id": "flask-1-B",
+          "repo": "flask",
+          "area": "flask/sessions",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "flask-2-B",
+          "repo": "flask",
+          "area": "flask/cli",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "flask-3-B",
+          "repo": "flask",
+          "area": "flask/blueprints",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/cli",
+                "flask/sessions"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-1-B",
+          "repo": "express",
+          "area": "express/app settings and mounting",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "semantic": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "express/request properties behind proxies"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/request properties behind proxies",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-2-B",
+          "repo": "express",
+          "area": "express/request properties behind proxies",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "semantic": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/response sending"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-3-B",
+          "repo": "express",
+          "area": "express/response sending",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-1-B",
+          "repo": "ripgrep",
+          "area": "ripgrep/ignore rules",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-2-B",
+          "repo": "ripgrep",
+          "area": "ripgrep/binary detection and memory maps",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-3-B",
+          "repo": "ripgrep",
+          "area": "ripgrep/flag parsing and config file",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-1-B",
+          "repo": "cobra",
+          "area": "cobra/command execution lifecycle",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "semantic": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-2-B",
+          "repo": "cobra",
+          "area": "cobra/shell completion",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/command execution lifecycle"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-3-B",
+          "repo": "cobra",
+          "area": "cobra/flag groups",
+          "stored": 3,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            }
+          },
+          "liveAgrees": true
+        }
+      ]
+    },
+    "pass3": {
+      "agg": {
+        "shipped": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.778
+        },
+        "bm25": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "cos": {
+          "n": 12,
+          "top1": 10,
+          "hit": 12,
+          "mrr": 0.903
+        },
+        "lexical": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.764
+        },
+        "semantic": {
+          "n": 12,
+          "top1": 10,
+          "hit": 12,
+          "mrr": 0.903
+        }
+      },
+      "pools": {
+        "1": {
+          "n": 12,
+          "top1": 7,
+          "hit": 10,
+          "mrr": 0.708
+        },
+        "2": {
+          "n": 12,
+          "top1": 7,
+          "hit": 11,
+          "mrr": 0.736
+        },
+        "3": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.778
+        },
+        "6": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.778
+        },
+        "50": {
+          "n": 12,
+          "top1": 7,
+          "hit": 12,
+          "mrr": 0.778
+        }
+      },
+      "differFromShipped": {
+        "bm25": 6,
+        "cos": 6,
+        "lexical": 5,
+        "semantic": 10
+      },
+      "n": 12,
+      "detail": [
+        {
+          "id": "flask-1-C",
+          "repo": "flask",
+          "area": "flask/sessions",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/cli",
+                "flask/cli"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/sessions",
+                "flask/sessions",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "flask-2-C",
+          "repo": "flask",
+          "area": "flask/cli",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/blueprints"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/blueprints"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/cli",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/sessions"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/cli",
+                "flask/blueprints"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "flask/sessions",
+                "flask/cli",
+                "flask/blueprints",
+                "flask/cli"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "flask-3-C",
+          "repo": "flask",
+          "area": "flask/blueprints",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/sessions"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/cli"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/sessions",
+                "flask/cli"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/cli"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/sessions"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/sessions"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "flask/blueprints",
+                "flask/blueprints",
+                "flask/cli",
+                "flask/sessions"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-1-C",
+          "repo": "express",
+          "area": "express/app settings and mounting",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/response sending"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-2-C",
+          "repo": "express",
+          "area": "express/request properties behind proxies",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/request properties behind proxies"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/request properties behind proxies",
+                "express/app settings and mounting",
+                "express/request properties behind proxies",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "express-3-C",
+          "repo": "express",
+          "area": "express/response sending",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/request properties behind proxies"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "express/response sending",
+                "express/response sending",
+                "express/app settings and mounting",
+                "express/app settings and mounting"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-1-C",
+          "repo": "ripgrep",
+          "area": "ripgrep/ignore rules",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-2-C",
+          "repo": "ripgrep",
+          "area": "ripgrep/binary detection and memory maps",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/ignore rules",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules",
+                "ripgrep/flag parsing and config file"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "ripgrep-3-C",
+          "repo": "ripgrep",
+          "area": "ripgrep/flag parsing and config file",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "ripgrep/flag parsing and config file",
+                "ripgrep/flag parsing and config file",
+                "ripgrep/binary detection and memory maps",
+                "ripgrep/ignore rules"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-1-C",
+          "repo": "cobra",
+          "area": "cobra/command execution lifecycle",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "bm25": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle",
+                "cobra/flag groups"
+              ]
+            },
+            "lexical": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "semantic": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/shell completion",
+                "cobra/command execution lifecycle",
+                "cobra/command execution lifecycle",
+                "cobra/flag groups"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "2": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/shell completion"
+              ]
+            },
+            "3": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/shell completion"
+              ]
+            },
+            "6": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "50": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/command execution lifecycle",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-2-C",
+          "repo": "cobra",
+          "area": "cobra/shell completion",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "cos": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/shell completion",
+                "cobra/command execution lifecycle",
+                "cobra/flag groups",
+                "cobra/shell completion"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "semantic": {
+              "top1": true,
+              "hit": true,
+              "rr": 1,
+              "top": [
+                "cobra/shell completion",
+                "cobra/command execution lifecycle",
+                "cobra/command execution lifecycle",
+                "cobra/flag groups"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "cobra/flag groups",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle",
+                "cobra/shell completion"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.5,
+              "top": [
+                "cobra/flag groups",
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/command execution lifecycle"
+              ]
+            }
+          },
+          "liveAgrees": true
+        },
+        {
+          "id": "cobra-3-C",
+          "repo": "cobra",
+          "area": "cobra/flag groups",
+          "stored": 6,
+          "byWeight": {
+            "shipped": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "bm25": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "cos": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "lexical": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "semantic": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            }
+          },
+          "byPool": {
+            "1": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion"
+              ]
+            },
+            "2": {
+              "top1": false,
+              "hit": false,
+              "rr": 0,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion"
+              ]
+            },
+            "3": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "6": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            },
+            "50": {
+              "top1": false,
+              "hit": true,
+              "rr": 0.3333333333333333,
+              "top": [
+                "cobra/shell completion",
+                "cobra/shell completion",
+                "cobra/flag groups",
+                "cobra/flag groups"
+              ]
+            }
+          },
+          "liveAgrees": true
+        }
+      ]
+    }
+  },
+  "recallMismatches": 0,
+  "ftsErrors": 0,
+  "queries": 24
+}
