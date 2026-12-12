@@ -14,7 +14,25 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 
 ## Tracks
 
-`XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. This orchestrator has no agent ids. `token-overhead` published round 1 (`2e84af4`, merged as #25) with no task numbers: the passes run never started. The environment `memory-hillclimb` has no finished build.
+`XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. This orchestrator has no agent ids. Round 1 from the branches that exist (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
+
+| track | round 1 | product diff vs main |
+|---|---|---|
+| token-overhead | not measured (no task numbers) | none (merged #25) |
+| area-map | not measured (exit 4) | unmeasured map of 4 files with roles; not merged |
+| capture-content | not measured | none; the read_file gap it found is fixed on main |
+| capture-filter | not measured; edit reverted | none |
+| decay-forgetting | not measured | unmeasured cap of 4 capture rows; not merged |
+| hook-latency | hook ms only: Read p50 81.8→30.3, p95 89.3→36.2 (n=30). Not a token win | not merged |
+| injection-wording | not measured | none |
+| k-and-length | not measured | unmeasured per-hit budget; not merged |
+| long-horizon | not measured | none |
+| precompact-capture | not measured | none |
+| procedures | not measured | unmeasured Steps line behind a flag; not merged |
+| recall-ranking | retrieval probe only (gold stand-ins, not tokens) | none |
+| session-start | chain did not run | unmeasured SessionStart prepend on chain step 0; not merged |
+
+The other 16 tracks have no branch yet.
 
 ## Save-and-find canaries (empty stores, no model)
 
@@ -42,3 +60,13 @@ Not yet measured on the public DEV set with the grok runner.
 - Line-level staleness instead of file-level.
 - Confirm Grok hook injection path (harness prepend vs native additionalContext if Grok gains it).
 - token-overhead: on `auto`, empty-store recall injects 0 tokens; the recall footer (~37 tokens) names tools the arm does not have. Measure a baseline before cutting it.
+- injection-wording: drop the footer that names MCP writes the `auto` arm cannot call.
+- area-map: at most 4 files, each with a short role, cited-with-line first.
+- capture-filter: save a row only when the answer cites `file:line`.
+- decay-forgetting: keep the 4 newest `capture:stop` rows per repo.
+- k-and-length: shorter tail per hit, measured against the equal-900 build.
+- procedures: store up to four successful search/test/build commands as `Steps:` (flagged, off for `auto`).
+- recall-ranking: cosine-heavy weights (0.2/0.7) raised top-1 on gold stand-ins (pass 2: 8/12 vs 7/12; pass 3: 10/12 vs 7/12) and lost none at 0.2/0.7. Not a token result.
+- hook-latency: warm recall still loads the database driver before the daemon. Do not load it until the daemon misses.
+- session-start: on a chain, the digest is a prefix every later step re-reads; measure `hooks` vs `phook` before dropping cue rows.
+- precompact-capture: at PreCompact, store the open question, the conclusion so far, and at most four files already read.
