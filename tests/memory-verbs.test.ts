@@ -226,9 +226,8 @@ describe("the four memory verbs the office CLI exposes", () => {
       const row = await again.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [written.id]);
       expect(row?.id).toBe(written.id);
       await again.db.close();
-      const named = existsSync(join(home, "memory", "ns-example-owner.db"));
-      const local = existsSync(join(home, "memory", "ns-__local__.db"));
-      expect(named || local).toBe(true);
+      expect(s.repo).toBe("example-owner/example-repo");
+      expect(existsSync(join(home, "memory", "ns-example-owner.db"))).toBe(true);
     } finally {
       if (prevHome === undefined) delete process.env.BACKANT_MEMORY_HOME;
       else process.env.BACKANT_MEMORY_HOME = prevHome;

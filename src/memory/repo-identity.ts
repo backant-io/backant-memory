@@ -11,15 +11,18 @@ export interface RepoIdentity {
   isLocalOnly: boolean;
 }
 
-/** Parse a GitHub remote URL into owner/repo identity, or null if unparseable. */
+/**
+ * Parse a GitHub remote URL into owner/repo identity, or null if unparseable.
+ * `git remote get-url` on a machine with a credential helper returns
+ * `https://user:token@github.com/owner/repo`. Userinfo is not part of the path.
+ */
 export function parseOriginUrl(url: string): Omit<RepoIdentity, "isLocalOnly"> | null {
   const cleaned = url
     .trim()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?github\.com\//, "")
     .replace(/^git@github\.com:/, "")
-    .replace(/^ssh:\/\/git@github\.com\//, "")
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/^git:\/\/github\.com\//, "")
-    .replace(/\.git$/, "");
+    .replace(/\.git$/, "")
+    .replace(/\/$/, "");
   const m = cleaned.match(/^([^/]+)\/([^/]+)$/);
   if (!m) return null;
   const owner = m[1];
