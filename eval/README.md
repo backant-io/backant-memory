@@ -44,6 +44,8 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
+`passes --systems claude-mem` runs npm `claude-mem@17.3.7` as an isolated competitor: its own `CLAUDE_MEM_DATA_DIR` and `CLAUDE_MEM_WORKER_PORT`, telemetry forced off (`CLAUDE_MEM_TELEMETRY=0`, `DO_NOT_TRACK=1`). The arm is the MCP tools `search`, `timeline`, `get_observations`, and `save_memory`, with the same use-and-save instruction as the other explicit memory systems. The observer is off (it needs the Claude CLI). The worker needs bun. Check it with `node eval/run.mjs canary --system claude-mem` (empty store, save a fact, search finds it, `~/.claude-mem` unchanged).
+
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):

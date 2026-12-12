@@ -39,6 +39,14 @@ HOOK
   grok --version
 
   command -v uvx >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh; }
+  # claude-mem's worker is a bun script (eval system "claude-mem").
+  if ! command -v bun >/dev/null && [ ! -x "${HOME}/.bun/bin/bun" ]; then
+    curl -fsSL https://bun.sh/install | bash
+  fi
+  export BUN_INSTALL="${HOME}/.bun"
+  export PATH="${BUN_INSTALL}/bin:${PATH}"
+  grep -q '.bun/bin' "${HOME}/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "${HOME}/.bashrc"
+  grep -q '.bun/bin' "${HOME}/.profile" 2>/dev/null || echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "${HOME}/.profile"
   command -v ollama >/dev/null || { curl -fsSL https://ollama.com/install.sh | sh; }
   (pgrep -x ollama >/dev/null || (ollama serve >/tmp/ollama.log 2>&1 &)); sleep 3
   ollama pull qwen3-embedding:0.6b
