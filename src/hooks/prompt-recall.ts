@@ -92,9 +92,16 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
   const usable = hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0);
   if (usable.length === 0) return "";
   const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)}${renderSources(h)} (${h.id})`);
+  // The map sentence stays as it is unless a hit actually carries commands.
+  // An extra "run these" line on every recall would spend tokens when there
+  // is nothing to reuse.
+  const map = "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.";
+  const hasSteps = usable.some((h) => /(^|\n)Steps: /.test(h.content));
   return [
     `## Memory recall — ${repo} (automatic, backant-memory)`,
-    "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.",
+    hasSteps
+      ? `${map} When a hit lists Steps, those commands already worked for a similar task: run them before you search more widely, then read the files they name.`
+      : map,
     ...lines,
     "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write_ltm / memory_write_episode.",
   ].join("\n");

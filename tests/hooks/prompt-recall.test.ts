@@ -81,6 +81,15 @@ describe("formatPromptRecall", () => {
     expect(out).toContain("[auto-captured answer (unverified); src: src/a.ts]");
     expect(out).not.toContain("capture:stop");
   });
+  it("tells the agent to reuse Steps only when a hit lists commands that worked", () => {
+    // WHY: the extra sentence costs tokens, so a recall with no procedure stays worded as before.
+    const plain = formatPromptRecall("o/r", [hit({ content: "use pnpm, not npm" })], NOW);
+    expect(plain).not.toContain("Steps");
+    expect(plain).toContain("Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.");
+    const out = formatPromptRecall("o/r", [hit({ content: "Q: how\nSteps: git grep SECRET src/flask\nA: signed" })], NOW);
+    expect(out).toContain("Steps: git grep SECRET src/flask");
+    expect(out).toContain("run them before you search more widely");
+  });
   it("returns empty for no hits and truncates long content", () => {
     expect(formatPromptRecall("o/r", [], NOW)).toBe("");
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
