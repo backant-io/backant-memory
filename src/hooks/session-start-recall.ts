@@ -10,6 +10,7 @@ import type { MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
 import { readLatestSessionSummary, buildLastSessionSection } from "./session-summary.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
+import { recallText } from "./neutralize.js";
 
 /**
  * SessionStart hook for interactive Claude Code: derive the repo, open the
@@ -69,7 +70,7 @@ export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
   // 12 full rows cost ~4K tokens per task and added no correct answers).
   const lines = dedupeById(hits)
     .slice(0, DIGEST_MAX_ROWS)
-    .map((h) => `- (${h.type}) ${clip(h.content.replace(/\s+/g, " "), DIGEST_MAX_CHARS)}`);
+    .map((h) => `- (${h.type}) ${clip(recallText(h.content, h.sources).replace(/\s+/g, " "), DIGEST_MAX_CHARS)}`);
   return `## Project memory — ${repo}\n\nRecalled durable knowledge for this repo (do not relearn):\n${lines.join("\n")}`;
 }
 

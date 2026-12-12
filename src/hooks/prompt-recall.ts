@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
+import { recallText } from "./neutralize.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
@@ -72,7 +73,8 @@ function renderContent(h: RecallHit): string {
       return truncate(parts.filter(Boolean).join(" ").replace(/\s+/g, " "), MAX_CONTENT_CHARS);
     } catch { /* fall through to raw */ }
   }
-  return truncate(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
+  // Old rows were stored before instruction spans were cut. Screen again on the way out.
+  return truncate(recallText(h.content, h.sources).replace(/\s+/g, " "), MAX_CONTENT_CHARS);
 }
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
