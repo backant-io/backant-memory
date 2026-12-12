@@ -39,6 +39,12 @@ HOOK
   grok --version
 
   command -v uvx >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh; }
+  # The Ollama installer extracts a zstd tarball and exits if zstd is missing.
+  if ! command -v zstd >/dev/null; then
+    if [ "$(id -u)" -eq 0 ]; then apt-get update -qq && apt-get install -y -qq zstd
+    else sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+    fi
+  fi
   command -v ollama >/dev/null || { curl -fsSL https://ollama.com/install.sh | sh; }
   (pgrep -x ollama >/dev/null || (ollama serve >/tmp/ollama.log 2>&1 &)); sleep 3
   ollama pull qwen3-embedding:0.6b
