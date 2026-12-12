@@ -9,6 +9,7 @@
 //   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
+//   node eval/run.mjs curve  --in r.jsonl [--base none]
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
@@ -17,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { analyzeRuns, bootstrapCI, formatCurve, formatVerdict } from "./stats.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -447,34 +449,9 @@ async function cmdPasses() {
 // ratio to "none" on the same fold. Research sessions are added as overhead, so
 // "total" shows whether the learning paid for itself over the whole run.
 function cmdCurve() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
-  const sys = [...new Set(rows.map((r) => r.arm))];
-  const passes = [...new Set(rows.filter((r) => r.phase?.startsWith("pass")).map((r) => r.phase))].sort();
-  const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
-  const lines = ["system    pass   tokens   vs none   time_s  vs none  correct"];
-  const tot = new Map();
-  for (const s of sys) for (const ph of passes) {
-    const rs = rows.filter((r) => r.arm === s && r.phase === ph);
-    if (!rs.length) continue;
-    const ratio = (key) => {
-      const xs = [];
-      for (const r of rs) {
-        const b = rows.filter((x) => x.arm === "none" && x.task === r.task);
-        if (b.length) xs.push(r[key] / mean(b.map((x) => x[key])));
-      }
-      return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
-    };
-    const j = rs.filter((r) => r.judge);
-    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
-  }
-  lines.push("whole run (passes + research): system, tokens, minutes, research share");
-  for (const s of sys) {
-    const rs = rows.filter((r) => r.arm === s);
-    const res = rs.filter((r) => r.phase?.startsWith("research"));
-    const sum = rs.reduce((a, r) => a + r.total_tokens, 0);
-    lines.push(`  ${s.padEnd(9)} ${String(sum).padStart(11)}  ${(rs.reduce((a, r) => a + r.duration_ms, 0) / 60000).toFixed(1).padStart(6)}  ${sum ? ((100 * res.reduce((a, r) => a + r.total_tokens, 0)) / sum).toFixed(0) : 0}%`);
-  }
-  console.log(lines.join("\n"));
+  const analysis = analyzeRuns(readJsonl(args.in), { base: args.base ?? "none" });
+  process.stdout.write(formatCurve(analysis));
+  if (!analysis.hasBase) process.exitCode = 1;
 }
 
 // ---- prepare: clone task repos at their pinned commits -------------------------
@@ -539,16 +516,9 @@ async function cmdJudge() {
 // ---- report -------------------------------------------------------------------
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : NaN; };
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-// Deterministic LCG so a report is reproducible.
-function bootstrapCI(xs, stat, n = 4000) {
-  let seed = 42;
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
-  const vals = Array.from({ length: n }, () => stat(Array.from({ length: xs.length }, () => xs[Math.floor(rnd() * xs.length)]))).sort((a, b) => a - b);
-  return [vals[Math.floor(0.025 * n)], vals[Math.floor(0.975 * n)]];
-}
-
 function cmdReport() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const all = readJsonl(args.in);
+  const rows = all.filter((r) => r.ok);
   const base = args.base ?? "none";
   const arms = [...new Set(rows.map((r) => r.arm))];
   const kinds = [...new Set(rows.map((r) => r.kind))].sort();
@@ -559,6 +529,7 @@ function cmdReport() {
     byTaskArm.get(k).push(r);
   }
   const agg = (rs, f) => mean(rs.map(f));
+  const costKnown = (rs) => rs.length > 0 && rs.every((r) => r.cost_usd != null && Number.isFinite(Number(r.cost_usd)));
   const lines = [];
   lines.push(`runs: ${rows.length}, base arm: ${base}`);
   lines.push("arm      kind  n   tokens(mean)  cost$   turns  time_s  correct");
@@ -566,7 +537,8 @@ function cmdReport() {
     const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
     if (!rs.length) continue;
     const judged = rs.filter((r) => r.judge);
-    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
+    const costCell = costKnown(rs) ? agg(rs, (r) => r.cost_usd).toFixed(3) : "    ?";
+    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${costCell}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
   }
   // Paired per task: ratio of arm mean to base mean. Geometric mean of ratios = typical saving.
   for (const a of arms.filter((x) => x !== base)) for (const kind of ["ALL", ...kinds]) {
@@ -574,16 +546,18 @@ function cmdReport() {
     for (const t of new Set(rows.filter((r) => kind === "ALL" || r.kind === kind).map((r) => r.task))) {
       const x = byTaskArm.get(`${t}|${a}`), b = byTaskArm.get(`${t}|${base}`);
       if (!x || !b) continue;
-      pairs.push({ tok: agg(x, (r) => r.total_tokens) / agg(b, (r) => r.total_tokens), time: agg(x, (r) => r.duration_ms) / agg(b, (r) => r.duration_ms), cost: agg(x, (r) => r.cost_usd ?? 0) / agg(b, (r) => r.cost_usd ?? 1) });
+      const cost = costKnown(x) && costKnown(b) && agg(b, (r) => r.cost_usd) > 0 ? agg(x, (r) => r.cost_usd) / agg(b, (r) => r.cost_usd) : null;
+      pairs.push({ tok: agg(x, (r) => r.total_tokens) / agg(b, (r) => r.total_tokens), time: agg(x, (r) => r.duration_ms) / agg(b, (r) => r.duration_ms), cost });
     }
     if (!pairs.length) continue;
     const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
     const fmt = (key) => {
       const xs = pairs.map((p) => p[key]);
+      if (xs.some((v) => v == null || !Number.isFinite(v) || v <= 0)) return "missing";
       const [lo, hi] = bootstrapCI(xs, gm);
       return `${((1 - gm(xs)) * 100).toFixed(0)}% less (95% CI ${((1 - hi) * 100).toFixed(0)}..${((1 - lo) * 100).toFixed(0)})`;
     };
-    lines.push(`${a} vs ${base} [${kind}, ${pairs.length} tasks]: tokens ${fmt("tok")}; time ${fmt("time")}; cost ${fmt("cost")}`);
+    lines.push(`${a} vs ${base} [${kind}, ${pairs.length} tasks]: equal-weight gm tokens ${fmt("tok")}; time ${fmt("time")}; cost ${fmt("cost")} (not the whole-run sum)`);
   }
   // Chains: whole-session totals per arm (sum of steps), paired by chain+rep.
   const chainRows = rows.filter((r) => r.chain);
@@ -604,6 +578,13 @@ function cmdReport() {
       lines.push(`  ${a.padEnd(22)} ${String(Math.round(mean(ts.map((t) => t.tok)))).padStart(10)}  ${(mean(ts.map((t) => t.ms)) / 60000).toFixed(1)}  ${mean(ts.map((t) => t.steps)).toFixed(1)}  ${judged ? (100 * ts.reduce((x, t) => x + t.correct, 0) / judged).toFixed(0) + "%" : "-"}`);
     }
   }
+  const failed = all.filter((r) => !r.ok);
+  if (failed.length) {
+    const by = new Map();
+    for (const r of failed) by.set(r.arm, (by.get(r.arm) ?? 0) + 1);
+    lines.push(`failed rows excluded from the means above: ${[...by].map(([k, n]) => `${k} ${n}`).join(", ")}. The verdict fills a failed arm row with the baseline; it does not drop it.`);
+  }
+  lines.push(formatVerdict(analyzeRuns(all, { base })).trimEnd());
   console.log(lines.join("\n"));
 }
 
@@ -615,4 +596,4 @@ else if (cmd === "curve") cmdCurve();
 else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
-else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
+else { console.error("usage: run | chain | passes | curve | prepare | judge | report"); process.exit(2); }

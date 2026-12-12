@@ -7,7 +7,8 @@ Does backant-memory make Claude Code use fewer tokens and less time, and does it
 - Each task runs headless (`claude -p`) once per arm, in isolation: `--setting-sources ""` (no user settings, plugins or CLAUDE.md), `--strict-mcp-config`, and only the hooks and MCP servers the arm names. Tools are read-only.
 - Claude Code reports the numbers itself: `usage` (input, cache read, cache write, output), `num_turns` and `duration_ms`.
 - A blind judge (a separate `claude -p`, no tools) checks each answer against the task's required facts. It never sees the arm.
-- The report gives the geometric mean of the per-task ratio (arm / base), with a 95% bootstrap interval (deterministic seed).
+- The report gives the equal-weight geometric mean of the per-task ratio (arm / base), with a 95% bootstrap interval (deterministic seed). That mean is not the win rule: a few cheap tasks can look like a saving while the sum of tokens goes up.
+- `curve` is the win rule on a passes file. It pairs each system with the baseline on the same task and rep. The ratio is the sum of tokens. A failed arm row is filled with the baseline tokens, so a crash is not a saving. It prints a 95% task bootstrap interval and a t interval across reps, the rep-to-rep spread, how many reps that spread needs to separate a 10% saving, and the observed cost per rep. A win needs at least 3 reps, a judged answer on every paired row, one agent and one model, a correctness loss of at most 1 per 36, and both intervals entirely below 1 (or the same for time, with the token intervals not above 1). `report` ends with the same verdict. Neither command checks interleaving: a drift that hits one arm first can still clear the intervals.
 - The memory arms read a frozen copy of a store (`sqlite3 .backup`) through their own daemon, so a run never writes to the live store and every arm sees the same rows.
 
 ## Arms

@@ -1,0 +1,1 @@
+r1 2026-12-12 curve no longer treats a per-row geometric mean as a win: equal totals that read as -21%, a dropped failure that cut the total from 36000 to 24000, and a higher total that read as -46% are all no win. A uniform 20% saving still wins. Not a memory-token result; the DEV protocol was not run.
