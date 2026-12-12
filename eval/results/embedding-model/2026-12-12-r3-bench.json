@@ -1,0 +1,58 @@
+{
+  "at": "2026-12-12T19:01:36.013Z",
+  "pool": "all 36 DEV captures in one store; self row dropped from the ranking; positive = other rows in the same area",
+  "out": [
+    {
+      "model": "qwen3-embedding:0.6b",
+      "dim": 1024,
+      "cold_ms": 1794,
+      "cue_p50": 47,
+      "doc_p50": 205,
+      "n": 36,
+      "hit1": 25,
+      "hit4": 34,
+      "mrr": 0.808,
+      "vec_hit1": 23,
+      "vec_mrr": 0.794
+    },
+    {
+      "model": "nomic-embed-text",
+      "dim": 768,
+      "cold_ms": 912,
+      "cue_p50": 34,
+      "doc_p50": 142,
+      "n": 36,
+      "hit1": 26,
+      "hit4": 34,
+      "mrr": 0.819,
+      "vec_hit1": 25,
+      "vec_mrr": 0.813
+    },
+    {
+      "model": "all-minilm",
+      "dim": 384,
+      "cold_ms": 284,
+      "cue_p50": 7,
+      "doc_p50": 19,
+      "n": 36,
+      "hit1": 25,
+      "hit4": 33,
+      "mrr": 0.796,
+      "vec_hit1": 26,
+      "vec_mrr": 0.823
+    },
+    {
+      "model": "qwen3-embedding:4b",
+      "dim": 2560,
+      "cold_ms": 4782,
+      "cue_p50": 271,
+      "doc_p50": 1367,
+      "n": 36,
+      "hit1": 26,
+      "hit4": 34,
+      "mrr": 0.818,
+      "vec_hit1": 26,
+      "vec_mrr": 0.827
+    }
+  ]
+}
