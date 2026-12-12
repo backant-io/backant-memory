@@ -44,4 +44,9 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
-`eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track. The cloud needs `ANTHROPIC_API_KEY` as a runtime secret (set it in the dashboard).
+`eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
+
+Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):
+- `EVAL_AGENT=grok` (default) runs `grok -p --output-format json --model $EVAL_MODEL`
+- `JUDGE_AGENT` / `JUDGE_MODEL` for the blind judge (prefer a different model from the answerer)
+- Cloud VMs need the `grok` CLI (`install.sh base`) and `XAI_API_KEY` as a dashboard runtime secret (`install.sh deps` fails loud if it is missing). Never commit a key.

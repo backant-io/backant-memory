@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 // A/B harness: does memory cut tokens and time per task?
-// Each task runs headless (`claude -p`) once per arm in an isolated setup:
-// no user settings, no plugins, no CLAUDE.md, only the MCP servers and hooks the
-// arm names. Claude Code itself reports tokens, turns and time; a blind judge
-// scores each answer against the task's gold facts.
+// Each task runs headless once per arm in an isolated setup: no user settings,
+// no plugins, only the MCP servers and hooks the arm names. Tools are read-only.
+// Agent CLI is selected with EVAL_AGENT (claude | grok); judge with JUDGE_AGENT.
+// Never compare numbers made with different agents, models or judges.
 //
+//   EVAL_AGENT=grok EVAL_MODEL=grok-4-fast JUDGE_MODEL=grok-4.7 \
 //   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
-import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,9 +21,24 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const NODE = process.execPath;
+const EVAL_AGENT = String(process.env.EVAL_AGENT ?? args["eval-agent"] ?? "claude").toLowerCase();
+const JUDGE_AGENT = String(process.env.JUDGE_AGENT ?? args["judge-agent"] ?? EVAL_AGENT).toLowerCase();
+// Defaults for the Cursor/Grok hosted catalog. Override with EVAL_MODEL /
+// JUDGE_MODEL when using the XAI_API_KEY route (console.x.ai model ids).
+const DEFAULT_MODEL = EVAL_AGENT === "grok" ? "grok-4.7-medium-fast" : "sonnet";
+const DEFAULT_JUDGE = JUDGE_AGENT === "grok" ? (process.env.JUDGE_MODEL ?? "grok-4.7-high") : (args.judge ?? process.env.JUDGE_MODEL ?? "sonnet");
+const EVAL_MODEL = process.env.EVAL_MODEL ?? args.model ?? DEFAULT_MODEL;
+const JUDGE_MODEL = process.env.JUDGE_MODEL ?? args.judge ?? DEFAULT_JUDGE;
 // Task repos with a relative repo_dir are cloned here by `prepare` (pinned sha).
 const REPOS = resolve(args.repos ?? process.env.EVAL_REPOS ?? join(ROOT, "eval/.repos"));
 const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPOS, task.repo_dir));
+
+if (!["claude", "grok"].includes(EVAL_AGENT)) throw new Error(`unknown EVAL_AGENT=${EVAL_AGENT}`);
+if (!["claude", "grok"].includes(JUDGE_AGENT)) throw new Error(`unknown JUDGE_AGENT=${JUDGE_AGENT}`);
+if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
+  process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
+  process.exit(4);
+}
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -63,7 +79,8 @@ function arm(spec) {
   const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
   // A chain resumes its session per step; a real session sees the digest only at
   // start and after a compaction, so the eval fires SessionStart for those only.
-  const startHook = (f) => ({ matcher: "startup|clear|compact", ...hook(f) });
+  const startMatcher = EVAL_AGENT === "grok" ? "new" : "startup|clear|compact";
+  const startHook = (f) => ({ matcher: startMatcher, ...hook(f) });
   const memMcp = { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env: memEnv(port) } };
   const arms = {
     none: { hooks: {}, mcp: {}, tools: READ_TOOLS },
@@ -96,6 +113,84 @@ async function daemonUp(port) {
   try { return (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }
 }
 
+function tomlQuote(s) {
+  return `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function writeGrokHome(dir, a) {
+  const home = join(dir, "grok-home");
+  mkdirSync(join(home, "hooks"), { recursive: true });
+  // Isolated home: no user plugins/settings. Claude-shaped hooks file Grok loads.
+  writeFileSync(join(home, "hooks", "eval.json"), JSON.stringify({ hooks: a.hooks ?? {} }, null, 2));
+  writeFileSync(join(home, "config.toml"), "# eval isolation\n[compat.claude]\nhooks = false\nmcps = false\n[compat.cursor]\nhooks = false\nmcps = false\n");
+  const mcpNames = Object.keys(a.mcp ?? {});
+  if (mcpNames.length) {
+    let toml = readFileSync(join(home, "config.toml"), "utf8");
+    for (const [name, spec] of Object.entries(a.mcp)) {
+      toml += `\n[mcp_servers.${name}]\ncommand = ${tomlQuote(spec.command)}\n`;
+      if (spec.args?.length) toml += `args = [${spec.args.map(tomlQuote).join(", ")}]\n`;
+      if (spec.env && Object.keys(spec.env).length) {
+        toml += `[mcp_servers.${name}.env]\n`;
+        for (const [k, v] of Object.entries(spec.env)) toml += `${k} = ${tomlQuote(v)}\n`;
+      }
+    }
+    writeFileSync(join(home, "config.toml"), toml);
+  }
+  return home;
+}
+
+// Grok currently discards UserPromptSubmit additionalContext (documented limit).
+// Run the same hook commands the arm would, and fold their context into the prompt
+// so recall is still measured. Stop/PostToolUse hooks still run inside grok.
+function collectGrokPromptContext(a, task, cwd) {
+  const groups = a.hooks?.UserPromptSubmit ?? [];
+  const chunks = [];
+  const payload = JSON.stringify({
+    hook_event_name: "UserPromptSubmit",
+    hookEventName: "user_prompt_submit",
+    prompt: task.prompt,
+    cwd,
+    session_id: "eval",
+    sessionId: "eval",
+  });
+  for (const g of groups) for (const h of g.hooks ?? []) {
+    if (h.type && h.type !== "command") continue;
+    const r = spawnSync("bash", ["-lc", h.command], {
+      cwd, env: { ...process.env, ...a.env }, input: payload, encoding: "utf8", timeout: (h.timeout ?? 10) * 1000,
+    });
+    const text = (r.stdout ?? "").trim();
+    if (!text) continue;
+    try {
+      const j = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      const ctx = j?.hookSpecificOutput?.additionalContext ?? j?.additionalContext ?? j?.systemMessage;
+      if (ctx) chunks.push(String(ctx));
+    } catch { /* ignore non-JSON hook output */ }
+  }
+  return chunks.join("\n\n");
+}
+
+function parseUsage(j) {
+  const u = j?.usage ?? {};
+  return {
+    tokens: {
+      input: u.input_tokens ?? u.inputTokens ?? 0,
+      cache_read: u.cache_read_input_tokens ?? u.cacheReadTokens ?? 0,
+      cache_create: u.cache_creation_input_tokens ?? u.cacheWriteTokens ?? 0,
+      output: u.output_tokens ?? u.outputTokens ?? 0,
+    },
+    total_tokens:
+      (u.input_tokens ?? u.inputTokens ?? 0) +
+      (u.cache_read_input_tokens ?? u.cacheReadTokens ?? 0) +
+      (u.cache_creation_input_tokens ?? u.cacheWriteTokens ?? 0) +
+      (u.output_tokens ?? u.outputTokens ?? 0),
+    turns: j?.num_turns ?? j?.numTurns ?? null,
+    cost_usd: j?.total_cost_usd ?? j?.totalCostUsd ?? null,
+    session_id: j?.session_id ?? j?.sessionId ?? null,
+    result: j?.result ?? j?.text ?? null,
+    is_error: !!(j?.is_error ?? j?.isError),
+  };
+}
+
 async function runOne(task, armName, rep, chain = null, armObj = null) {
   const a = armObj ?? arm(armName);
   // Fail loud: a memory arm without its daemon silently degrades to the cold
@@ -104,43 +199,78 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     process.stderr.write(`eval daemon on ${a.env.BACKANT_MEMORY_PORT} is down; stopping\n`);
     process.exit(3);
   }
+  if (EVAL_AGENT === "grok" && armName === "native") {
+    return {
+      task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
+      ok: false, exit: 2, tokens: { input: 0, cache_read: 0, cache_create: 0, output: 0 }, total_tokens: 0,
+      cost_usd: null, turns: null, duration_ms: 0, wall_ms: 0, denials: 0, result: null,
+      stderr: "native arm is Claude Code auto-memory; skipped under EVAL_AGENT=grok",
+    };
+  }
   const dir = mkdtempSync(join(tmpdir(), "memeval-"));
-  const mcpPath = join(dir, "mcp.json");
-  writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
-  const argv = [
-    "-p", task.prompt,
-    "--output-format", "json",
-    "--setting-sources", "",
-    "--settings", JSON.stringify({ ...(a.settings ?? {}), hooks: a.hooks }),
-    "--strict-mcp-config", "--mcp-config", mcpPath,
-    ...(chain ? (chain.resume ? ["--resume", chain.resume] : []) : ["--no-session-persistence"]),
-    "--model", args.model ?? "sonnet",
-    ...(a.append ? ["--append-system-prompt", a.append] : []),
-    "--allowedTools", ...a.tools,
-    "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
-  ];
+  const cwd = repoCwd(task);
   const started = Date.now();
+  let prompt = task.prompt;
+  let argv, bin, env;
+  if (EVAL_AGENT === "grok") {
+    const home = writeGrokHome(dir, a);
+    const injected = collectGrokPromptContext(a, task, cwd);
+    if (injected) prompt = `${injected}\n\n---\n\n${task.prompt}`;
+    argv = [
+      "-p", prompt,
+      "--output-format", "json",
+      "--cwd", cwd,
+      "--model", EVAL_MODEL,
+      "--no-memory",
+      "--disable-web-search",
+      "--always-approve",
+      "--tools", "Read,Grep,Glob,Shell",
+      "--disallowed-tools", a.allowWrite ? "WebFetch,WebSearch,Agent,Task,GenerateImage,GenerateVideo" : "Write,Edit,StrReplace,Delete,WebFetch,WebSearch,Agent,Task,GenerateImage,GenerateVideo",
+      ...(a.append ? ["--rules", a.append] : []),
+      ...(chain?.resume ? ["--resume", chain.resume] : []),
+    ];
+    bin = "grok";
+    // Only relocate Grok's own home; keep real HOME so node/uvx/ollama still work.
+    env = { ...process.env, ...a.env, GROK_HOME: home };
+  } else {
+    const mcpPath = join(dir, "mcp.json");
+    writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
+    argv = [
+      "-p", prompt,
+      "--output-format", "json",
+      "--setting-sources", "",
+      "--settings", JSON.stringify({ ...(a.settings ?? {}), hooks: a.hooks }),
+      "--strict-mcp-config", "--mcp-config", mcpPath,
+      ...(chain ? (chain.resume ? ["--resume", chain.resume] : []) : ["--no-session-persistence"]),
+      "--model", EVAL_MODEL,
+      ...(a.append ? ["--append-system-prompt", a.append] : []),
+      "--allowedTools", ...a.tools,
+      "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
+    ];
+    bin = "claude";
+    env = { ...process.env, ...a.env };
+  }
   return new Promise((done) => {
-    const p = spawn("claude", argv, { cwd: repoCwd(task), env: { ...process.env, ...a.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(bin, argv, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     p.stdout.on("data", (c) => (out += c));
     p.stderr.on("data", (c) => (err += c));
     const kill = setTimeout(() => p.kill("SIGTERM"), Number(args.timeout ?? 600) * 1000);
     p.on("close", (code) => {
       clearTimeout(kill);
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       let j = null;
       try { j = JSON.parse(out); } catch { /* fall through */ }
-      const u = j?.usage ?? {};
+      const u = parseUsage(j);
       done({
-        task: task.id, kind: task.kind, arm: armName, rep, model: args.model ?? "sonnet",
-        ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: j?.session_id ?? null,
-        ok: !!j && !j.is_error, exit: code,
-        tokens: { input: u.input_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, cache_create: u.cache_creation_input_tokens ?? 0, output: u.output_tokens ?? 0 },
-        total_tokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0),
-        cost_usd: j?.total_cost_usd ?? null, turns: j?.num_turns ?? null,
+        task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
+        ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
+        ok: !!j && !u.is_error, exit: code,
+        tokens: u.tokens, total_tokens: u.total_tokens,
+        cost_usd: u.cost_usd, turns: u.turns,
         duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
         denials: (j?.permission_denials ?? []).length,
-        result: j?.result ?? null, stderr: j ? undefined : err.slice(-2000),
+        result: u.result, stderr: j ? undefined : err.slice(-2000),
       });
     });
   });
@@ -231,7 +361,9 @@ function systemArm(name, store) {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
       const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
-      return { hooks: { SessionStart: [{ matcher: "startup|clear|compact", ...hook("session-start-recall.js") }], UserPromptSubmit: [hook("prompt-recall.js")], SessionEnd: [hook("session-summary.js")] },
+      // Grok SessionStart matchers are "new"|"load"; Claude uses startup|clear|compact.
+      const startMatcher = EVAL_AGENT === "grok" ? "new" : "startup|clear|compact";
+      return { hooks: { SessionStart: [{ matcher: startMatcher, ...hook("session-start-recall.js") }], UserPromptSubmit: [hook("prompt-recall.js")], SessionEnd: [hook("session-summary.js")] },
         mcp: { "backant-memory": { command: NODE, args: [join(dist, "cli.js"), "serve"], env } }, tools: [...tools, "mcp__backant-memory"], env, checkDaemon: false, append: useAndSave("It is the MCP server \"backant-memory\" (tools mcp__backant-memory__*: memory_recall, memory_write); matching entries may also be shown with the prompt.") };
     }
     // Learn from doing: recall arrives with the prompt, a Stop hook stores each
@@ -344,16 +476,24 @@ function cmdPrepare() {
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
+  const argv = JUDGE_AGENT === "grok"
+    ? ["-p", prompt, "--output-format", "json", "--model", JUDGE_MODEL, "--no-memory", "--disable-web-search", "--tools", "", "--always-approve"]
+    : ["-p", prompt, "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--model", JUDGE_MODEL, "--tools", ""];
+  const bin = JUDGE_AGENT === "grok" ? "grok" : "claude";
+  const env = JUDGE_AGENT === "grok"
+    ? { ...process.env, GROK_HOME: mkdtempSync(join(tmpdir(), "memjudge-")) }
+    : process.env;
   return new Promise((done) => {
-    const p = spawn("claude", ["-p", prompt, "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--model", args.judge ?? "sonnet", "--tools", ""], { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(bin, argv, { stdio: ["ignore", "pipe", "pipe"], env });
     let out = "";
     p.stdout.on("data", (c) => (out += c));
     p.on("close", () => {
       try {
-        const text = JSON.parse(out).result;
+        const j = JSON.parse(out);
+        const text = j.result ?? j.text ?? "";
         const v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
         const hit = v.facts.filter(Boolean).length;
-        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction });
+        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction, judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL });
       } catch { done(null); }
     });
   });

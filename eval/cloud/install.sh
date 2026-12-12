@@ -2,8 +2,9 @@
 # Setup for a Grok/Cursor cloud agent that hill-climbs backant-memory.
 #   install.sh base   toolchains and git identity (environment "baseInstall", saved in the snapshot)
 #   install.sh deps   project build and task repos (environment "install", each VM start)
-# No secrets here: ANTHROPIC_API_KEY comes from the dashboard secrets; the git
-# identity comes from GIT_USER_NAME / GIT_USER_EMAIL set by the personal environment.
+# No secrets here: XAI_API_KEY comes from the dashboard runtime secrets (required for
+# EVAL_AGENT=grok). The git identity comes from GIT_USER_NAME / GIT_USER_EMAIL set by
+# the personal environment.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode="${1:-deps}"
@@ -27,7 +28,16 @@ HOOK
   cp "$hooks/commit-msg" "$hooks/prepare-commit-msg"
   git config --global core.hooksPath "$hooks"
 
-  command -v claude >/dev/null || npm install -g --silent @anthropic-ai/claude-code
+  # Eval agent CLI (EVAL_AGENT=grok). Keep PATH updated for non-login shells.
+  if ! command -v grok >/dev/null; then
+    curl -fsSL https://x.ai/cli/install.sh | bash
+  fi
+  export PATH="${HOME}/.grok/bin:${PATH}"
+  grep -q '.grok/bin' "${HOME}/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.grok/bin:$PATH"' >> "${HOME}/.bashrc"
+  grep -q '.grok/bin' "${HOME}/.profile" 2>/dev/null || echo 'export PATH="$HOME/.grok/bin:$PATH"' >> "${HOME}/.profile"
+  command -v grok >/dev/null || { echo "grok CLI install failed" >&2; exit 1; }
+  grok --version
+
   command -v uvx >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh; }
   command -v ollama >/dev/null || { curl -fsSL https://ollama.com/install.sh | sh; }
   (pgrep -x ollama >/dev/null || (ollama serve >/tmp/ollama.log 2>&1 &)); sleep 3
@@ -35,6 +45,14 @@ HOOK
   echo "base done"
   exit 0
 fi
+
+# Runtime secret required for headless eval runs (never commit a key).
+if [ -z "${XAI_API_KEY:-}" ]; then
+  echo "XAI_API_KEY is missing. Add it as a cloud runtime secret, then restart." >&2
+  exit 1
+fi
+export PATH="${HOME}/.grok/bin:${PATH}"
+command -v grok >/dev/null || { echo "grok CLI not on PATH; re-run install.sh base" >&2; exit 1; }
 
 npm ci --silent
 npm run build --silent
