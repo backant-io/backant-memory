@@ -1,0 +1,80 @@
+{
+  "at": "2026-12-12T18:57:22.624Z",
+  "note": "4b quality and embed times are from bench.mjs (hook p50 in that object repeats one cue and is mostly recall_cache). hook_cache_miss is a separate run with five different flask prompts.",
+  "arm": {
+    "id": "qwen3-embedding:4b",
+    "model": "qwen3-embedding:4b",
+    "dimensions_requested": null,
+    "dim": 2560,
+    "query_prefix": false,
+    "doc_prefix": false,
+    "cold_ms": 4142,
+    "cold_error": null,
+    "cue_n": 24,
+    "cue_p50": 303,
+    "cue_p95": 541,
+    "cue_mean": 329,
+    "doc_n": 24,
+    "doc_p50": 1416,
+    "doc_p95": 1745,
+    "doc_mean": 1418,
+    "embed_errors": [],
+    "embed_error_count": 0,
+    "pass2": {
+      "n": 24,
+      "hit1": 16,
+      "hit4": 24,
+      "mrr": 0.82,
+      "vec_hit1": 21,
+      "vec_mrr": 0.938,
+      "hybrid_errors": 0,
+      "mean_margin": 0.09
+    },
+    "pass3": {
+      "n": 12,
+      "hit1": 7,
+      "hit4": 12,
+      "mrr": 0.777,
+      "vec_hit1": 10,
+      "vec_mrr": 0.903,
+      "hybrid_errors": 0,
+      "mean_margin": 0.096
+    },
+    "hook": {
+      "hook_p50": 108,
+      "hook_p95": 720,
+      "hook_mean": 234,
+      "hook_emitted": 5,
+      "hook_n": 5,
+      "hook_notes": [],
+      "asserted_dim": 1024,
+      "actual_dim": 2560
+    }
+  },
+  "hook_cache_miss": {
+    "qwen3-embedding:0.6b": {
+      "warm_ms": [
+        266,
+        199,
+        226,
+        205,
+        246
+      ],
+      "warm_emitted": 5,
+      "cold_ms": 1250,
+      "cold_emitted": true
+    },
+    "qwen3-embedding:4b": {
+      "warm_ms": [
+        712,
+        473,
+        564,
+        516,
+        744
+      ],
+      "warm_emitted": 5,
+      "cold_ms": 2592,
+      "cold_emitted": false
+    }
+  }
+}

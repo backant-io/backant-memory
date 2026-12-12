@@ -177,7 +177,8 @@ async function fill(model, texts, dimensions, prefixFor) {
   return { map, times, errors };
 }
 
-function hookTimes(model, dim, rows, cue) {
+function hookTimes(model, dim, rows, cues) {
+  const cueList = Array.isArray(cues) ? cues : [cues];
   const home = mkdtempSync(join(tmpdir(), "emb-hook-"));
   const cwd = gitRepo();
   // Seed through the same hardcoded dim the hook will assert (1024), even when
@@ -211,10 +212,12 @@ function hookTimes(model, dim, rows, cue) {
     const times = [];
     let emitted = 0;
     const notes = [];
-    for (let i = 0; i < 5; i++) {
+    // A repeated cue hits recall_cache and skips the embed, so each call gets
+    // its own prompt. passes does the same: one new question per task.
+    for (let i = 0; i < cueList.length; i++) {
       const payload = JSON.stringify({
         hook_event_name: "UserPromptSubmit",
-        prompt: cue,
+        prompt: cueList[i],
         cwd,
         session_id: `bench-${i}`,
       });
@@ -241,6 +244,7 @@ function hookTimes(model, dim, rows, cue) {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
     return {
+      hook_ms: times.map((ms) => Math.round(ms)),
       hook_p50: pct(times, 50),
       hook_p95: pct(times, 95),
       hook_mean: mean(times),
@@ -373,7 +377,7 @@ for (const arm of ARMS) {
     // Hook latency on one repo's fold-A rows, warm model, production hook.
     const sample = pass2[0];
     const seeded = sample.rows.map((r) => ({ ...r, vec: dFill.map.get(r.content) }));
-    rec.hook = await hookTimes(arm.model, dim, seeded, sample.queries[0].cue);
+    rec.hook = await hookTimes(arm.model, dim, seeded, sample.queries.map((q) => q.cue));
   }
   results.push(rec);
   process.stderr.write(`${JSON.stringify({ id: rec.id, dim: rec.dim, cue_p50: rec.cue_p50, doc_p50: rec.doc_p50, pass2: rec.pass2, hook: rec.hook?.hook_p50, emitted: rec.hook?.hook_emitted, errs: rec.embed_error_count })}\n`);
