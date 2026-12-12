@@ -373,10 +373,14 @@ function systemArm(name, store) {
     case "log": {
       const f = join(store, "answers.md");
       const save = `${NODE} -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const j=JSON.parse(s);const m=j.last_assistant_message||"";if(m)require("fs").appendFileSync(${JSON.stringify(f)},"\\n## "+new Date().toISOString()+"\\n"+m+"\\n")})'`;
-      return { hooks: { SessionStart: [{ hooks: [{ type: "command", command: `cat ${JSON.stringify(f)} 2>/dev/null || true` }] }], Stop: [{ hooks: [{ type: "command", command: save }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false, append: "Notes from earlier sessions, if any, are in the session context. Use them before you search the code." };
+      // Session start reads only a JSON systemMessage. Plain cat output is dropped.
+      const show = EVAL_AGENT === "grok"
+        ? `${NODE} -e 'const fs=require("fs");const p=${JSON.stringify(f)};const t=fs.existsSync(p)?fs.readFileSync(p,"utf8"):"";if(t.trim())process.stdout.write(JSON.stringify({systemMessage:t}))'`
+        : `cat ${JSON.stringify(f)} 2>/dev/null || true`;
+      return { hooks: { SessionStart: [{ hooks: [{ type: "command", command: show }] }], Stop: [{ hooks: [{ type: "command", command: save }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false, append: "Notes from earlier sessions, if any, are in the session context. Use them before you search the code." };
     }
     case "kg": return { hooks: {}, mcp: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"], env: { MEMORY_FILE_PATH: join(store, "kg.jsonl") } } }, tools: [...tools, "mcp__memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory\" (tools mcp__memory__*: search_nodes, open_nodes, create_entities, add_observations).") };
-    case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools mcp__basic-memory__*: search_notes, read_note, write_note).") };
+    case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools bm_write, bm_search, bm_read; pass project \"main\" on every call).") };
     case "backant": {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
