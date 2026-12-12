@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A/B harness: does memory cut tokens and time per task?
 // Each task runs headless once per arm in an isolated setup: no user settings,
-// no plugins, only the MCP servers and hooks the arm names. Tools are read-only.
+// no plugins, only the MCP servers and hooks the arm names. Question tasks are
+// read-only. `fix` is the exception: it allows edits inside a sandbox.
 // Agent CLI is selected with EVAL_AGENT (claude | grok); judge with JUDGE_AGENT.
 // Never compare numbers made with different agents, models or judges.
 //
@@ -9,14 +10,17 @@
 //   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
+//   node eval/run.mjs fix    --tasks eval/tasks/code-change.jsonl --systems none,auto --reps 3 --stores <dir> --out r.jsonl
+//   node eval/run.mjs fix    --tasks eval/tasks/code-change.jsonl --preflight-only
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyNodeModules, countMemoryRows, installRuntimeDeps, materializeRepo, runHiddenTest } from "./code-change.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -35,9 +39,13 @@ const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPO
 
 if (!["claude", "grok"].includes(EVAL_AGENT)) throw new Error(`unknown EVAL_AGENT=${EVAL_AGENT}`);
 if (!["claude", "grok"].includes(JUDGE_AGENT)) throw new Error(`unknown JUDGE_AGENT=${JUDGE_AGENT}`);
-if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
-  process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
-  process.exit(4);
+
+// prepare, curve, report and fix --preflight-only do not call the model.
+function requireAgentAuth() {
+  if (EVAL_AGENT === "grok" && !process.env.XAI_API_KEY && !existsSync(join(homedir(), ".grok", "auth.json"))) {
+    process.stderr.write("EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run\n");
+    process.exit(4);
+  }
 }
 
 function parseArgs(argv) {
@@ -124,6 +132,7 @@ function writeGrokHome(dir, a) {
   writeFileSync(join(home, "hooks", "eval.json"), JSON.stringify({ hooks: a.hooks ?? {} }, null, 2));
   writeFileSync(join(home, "config.toml"), "# eval isolation\n[compat.claude]\nhooks = false\nmcps = false\n[compat.cursor]\nhooks = false\nmcps = false\n");
   const mcpNames = Object.keys(a.mcp ?? {});
+  if (a.sandboxToml) writeFileSync(join(home, "sandbox.toml"), a.sandboxToml);
   if (mcpNames.length) {
     let toml = readFileSync(join(home, "config.toml"), "utf8");
     for (const [name, spec] of Object.entries(a.mcp)) {
@@ -212,10 +221,13 @@ function grokToolArgs(a) {
     for (const rule of ["Bash(mkdir *)", "Bash(mkdir)", "Bash(touch *)", "Bash(touch)", "Bash(tee *)"]) argv.push("--deny", rule);
   }
   if (Object.keys(a.mcp ?? {}).length) argv.push("--allow", "MCPTool");
+  if (a.sandbox) argv.push("--sandbox", a.sandbox, "--trust");
+  if (a.maxTurns) argv.push("--max-turns", String(a.maxTurns));
   return argv;
 }
 
 async function runOne(task, armName, rep, chain = null, armObj = null) {
+  requireAgentAuth();
   const a = armObj ?? arm(armName);
   // Fail loud: a memory arm without its daemon silently degrades to the cold
   // path (or nothing) and would make memory look useless.
@@ -236,9 +248,14 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
   const started = Date.now();
   let prompt = task.prompt;
   let argv, bin, env;
+  let recallMs = 0;
+  let recallChars = 0;
   if (EVAL_AGENT === "grok") {
     const home = writeGrokHome(dir, a);
+    const t0 = Date.now();
     const injected = collectGrokPromptContext(a, task, cwd);
+    recallMs = Date.now() - t0;
+    recallChars = injected.length;
     if (injected) prompt = `${injected}\n\n---\n\n${task.prompt}`;
     argv = [
       "-p", prompt,
@@ -252,6 +269,9 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     bin = "grok";
     // Only relocate Grok's own home; keep real HOME so node/uvx/ollama still work.
     env = { ...process.env, ...a.env, GROK_HOME: home };
+    // A writable sandbox can run `git remote get-url` and `git config --global`.
+    // Drop the host's git URL-rewrite entries so a credential does not ride along.
+    if (a.sandbox) for (const k of Object.keys(env)) if (k.startsWith("GIT_CONFIG_")) delete env[k];
   } else {
     const mcpPath = join(dir, "mcp.json");
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
@@ -286,7 +306,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
         ok: !!j && !u.is_error, exit: code,
-        tokens: u.tokens, total_tokens: u.total_tokens,
+        tokens: u.tokens, total_tokens: u.total_tokens, recall_ms: recallMs, recall_chars: recallChars,
         cost_usd: u.cost_usd, turns: u.turns,
         duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
         denials: (j?.permission_denials ?? []).length,
@@ -442,12 +462,159 @@ async function cmdPasses() {
   }
 }
 
+// ---- fix: code-change tasks, hidden test --------------------------------------
+// Each task is a pinned public repo plus a local bug. The agent gets the issue
+// text and a writable sandbox whose git history contains only the buggy tree.
+// A hidden test, stored outside that tree, grades the result. Folds run in
+// order so a later fold can use what an earlier fix stored. No research phase:
+// the only way to learn is by doing the fix.
+function insidePath(child, parent) {
+  const c = resolve(child);
+  const p = resolve(parent);
+  return c === p || c.startsWith(p + sep);
+}
+
+function fixSandboxToml(deny) {
+  const items = deny.map((p) => `  ${JSON.stringify(p)},`).join("\n");
+  return `[profiles.fixeval]\nextends = "workspace"\ndeny = [\n${items}\n]\n`;
+}
+
+function fixArm(name, store, deny) {
+  const a = systemArm(name, store);
+  a.allowWrite = true;
+  a.sandbox = "fixeval";
+  a.sandboxToml = fixSandboxToml(deny);
+  a.maxTurns = Number(args["max-turns"] ?? 30);
+  a.tools = [...a.tools, "Edit", "Write", "Bash"];
+  return a;
+}
+
+async function ensureEmbedder() {
+  const url = process.env.BACKANT_MEMORY_OLLAMA_URL ?? "http://127.0.0.1:11434";
+  const want = "qwen3-embedding";
+  const tags = async () => {
+    const r = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return j.models ?? [];
+  };
+  let models = [];
+  try { models = await tags(); } catch { /* daemon down */ }
+  if (!models.length) {
+    try { spawn("ollama", ["serve"], { detached: true, stdio: "ignore" }).unref(); } catch { /* missing binary */ }
+    for (let i = 0; i < 20 && !models.length; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      try { models = await tags(); } catch { /* retry */ }
+    }
+  }
+  if (!models.some((m) => String(m.name ?? "").includes(want))) {
+    try { execFileSync("ollama", ["pull", "qwen3-embedding:0.6b"], { stdio: "inherit" }); }
+    catch (err) { throw new Error(`auto capture needs ollama model qwen3-embedding:0.6b (${err.message ?? err})`); }
+  }
+}
+
+async function settleCapture(store, beforeRows) {
+  const deadline = Date.now() + Number(args["capture-wait"] ?? 20000);
+  let cur = countMemoryRows(store);
+  while (cur.rows <= beforeRows && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 500));
+    cur = countMemoryRows(store);
+  }
+  return cur;
+}
+
+async function preflightFix(tasks) {
+  cmdPrepare();
+  const deps = new Map();
+  for (const t of tasks) {
+    if (!t.edits?.length || !t.test) throw new Error(`${t.id} needs edits and a hidden test`);
+    const src = join(REPOS, t.repo_dir);
+    if (!deps.has(t.repo_dir)) deps.set(t.repo_dir, installRuntimeDeps(src, join(REPOS, ".deps", t.repo_dir)));
+    for (const [label, edits, want] of [["clean", [], true], ["bug", t.edits, false]]) {
+      const dest = mkdtempSync(join(tmpdir(), "memfix-pre-"));
+      try {
+        materializeRepo({ src, dest, edits, origin: t.repo });
+        copyNodeModules(deps.get(t.repo_dir), dest);
+        const g = runHiddenTest({ cwd: dest, source: t.test });
+        if (g.pass !== want) throw new Error(`${t.id} ${label}: hidden test ${g.pass ? "passed" : "failed"}\n${g.output}`);
+        const commits = execFileSync("git", ["-C", dest, "rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim();
+        if (commits !== "1") throw new Error(`${t.id} sandbox history has ${commits} commits`);
+      } finally { rmSync(dest, { recursive: true, force: true }); }
+    }
+    process.stderr.write(`preflight ${t.id}: clean passes, bug fails\n`);
+  }
+  return deps;
+}
+
+async function cmdFix() {
+  if (!args.tasks) throw new Error("fix needs --tasks");
+  const tasks = readJsonl(args.tasks).filter((t) => !args.only || args.only.split(",").includes(t.id));
+  const deps = await preflightFix(tasks);
+  if (args["preflight-only"]) { process.stderr.write("preflight ok\n"); return; }
+  requireAgentAuth();
+  if (!args.out || !args.stores) throw new Error("fix needs --out and --stores");
+  const systems = String(args.systems ?? "none,auto").split(",");
+  const reps = Number(args.reps ?? 3);
+  const folds = String(args.folds ?? "A,B,C").split(",");
+  const storeRoot = resolve(args.stores);
+  const outDir = dirname(resolve(args.out));
+  mkdirSync(outDir, { recursive: true });
+  mkdirSync(storeRoot, { recursive: true });
+  const deny = [resolve(args.tasks), REPOS, outDir, join(homedir(), ".gitconfig"), join(homedir(), ".config/gh")].filter((p) => existsSync(p));
+  for (const p of deny) if (insidePath(storeRoot, p)) throw new Error(`--stores is inside hidden path ${p}`);
+  if (systems.includes("auto")) await ensureEmbedder();
+  const done = new Set(readJsonl(args.out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
+  const conc = Number(args.concurrency ?? 2);
+  const pool = async (jobs) => {
+    let i = 0;
+    await Promise.all(Array.from({ length: conc }, async () => {
+      while (i < jobs.length) { const j = jobs[i++]; await j(); }
+    }));
+  };
+  const record = (r) => {
+    appendFileSync(args.out, JSON.stringify(r) + "\n");
+    process.stderr.write(`${r.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns, ${(r.duration_ms / 1000).toFixed(1)}s` : `FAILED exit=${r.exit}`} test=${r.test_pass ? "pass" : "fail"} recall=${r.recall_chars}c/${r.recall_ms}ms rows=${r.memory_rows}\n`);
+  };
+  for (const [fi, fold] of folds.entries()) {
+    const jobs = [];
+    for (let rep = 0; rep < reps; rep++) for (const s of systems) for (const t of tasks.filter((t) => t.kind === fold)) {
+      if (done.has(`${t.id}|${s}|${rep}`)) continue;
+      jobs.push(async () => {
+        const store = join(storeRoot, s, String(rep));
+        const sandbox = mkdtempSync(join(tmpdir(), "memfix-"));
+        try {
+          materializeRepo({ src: join(REPOS, t.repo_dir), dest: sandbox, edits: t.edits, origin: t.repo });
+          copyNodeModules(deps.get(t.repo_dir), sandbox);
+          const before = countMemoryRows(store);
+          const armObj = fixArm(s, store, deny);
+          const r = await runOne({ ...t, repo_dir: sandbox }, s, rep, null, armObj);
+          const grade = runHiddenTest({ cwd: sandbox, source: t.test });
+          const mem = (armObj.hooks?.Stop || armObj.hooks?.PostToolUse) ? await settleCapture(store, before.rows) : countMemoryRows(store);
+          record({ ...r, test_pass: grade.pass, test_output: grade.output, memory_rows: mem.rows, memory_bytes: mem.bytes, phase: `pass${fi + 1}`, fold, system: s });
+        } finally { rmSync(sandbox, { recursive: true, force: true }); }
+      });
+    }
+    await pool(jobs);
+  }
+  for (const s of systems) for (let rep = 0; rep < reps; rep++) {
+    const st = countMemoryRows(join(storeRoot, s, String(rep)));
+    process.stderr.write(`store ${s} rep${rep}: ${st.rows} rows, ${st.bytes} bytes\n`);
+  }
+}
+
 // ---- curve: learning per pass ------------------------------------------------
 // Per system and pass: mean tokens, time and judged correctness, and the paired
 // ratio to "none" on the same fold. Research sessions are added as overhead, so
 // "total" shows whether the learning paid for itself over the whole run.
+function correctnessOf(r) {
+  if (r.judge) return !!r.judge.correct;
+  if (typeof r.test_pass === "boolean") return r.test_pass;
+  return null;
+}
+
 function cmdCurve() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const all = readJsonl(args.in);
+  const rows = all.filter((r) => r.ok);
   const sys = [...new Set(rows.map((r) => r.arm))];
   const passes = [...new Set(rows.filter((r) => r.phase?.startsWith("pass")).map((r) => r.phase))].sort();
   const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
@@ -464,8 +631,9 @@ function cmdCurve() {
       }
       return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
     };
-    const j = rs.filter((r) => r.judge);
-    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
+    const graded = all.filter((r) => r.arm === s && r.phase === ph && correctnessOf(r) !== null);
+    const correct = graded.length ? `${graded.filter((r) => correctnessOf(r)).length}/${graded.length}` : "-";
+    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${correct}`);
   }
   lines.push("whole run (passes + research): system, tokens, minutes, research share");
   for (const s of sys) {
@@ -495,6 +663,7 @@ function cmdPrepare() {
 // ---- judge --------------------------------------------------------------------
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
+  requireAgentAuth();
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
   const judgeHome = JUDGE_AGENT === "grok" ? mkdtempSync(join(tmpdir(), "memjudge-")) : null;
   const argv = JUDGE_AGENT === "grok"
@@ -548,7 +717,8 @@ function bootstrapCI(xs, stat, n = 4000) {
 }
 
 function cmdReport() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const all = readJsonl(args.in);
+  const rows = all.filter((r) => r.ok);
   const base = args.base ?? "none";
   const arms = [...new Set(rows.map((r) => r.arm))];
   const kinds = [...new Set(rows.map((r) => r.kind))].sort();
@@ -565,8 +735,9 @@ function cmdReport() {
   for (const a of arms) for (const kind of ["ALL", ...kinds]) {
     const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
     if (!rs.length) continue;
-    const judged = rs.filter((r) => r.judge);
-    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
+    const graded = all.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind) && correctnessOf(r) !== null);
+    const correct = graded.length ? (100 * graded.filter((r) => correctnessOf(r)).length / graded.length).toFixed(0) + "%" : "-";
+    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${correct}`);
   }
   // Paired per task: ratio of arm mean to base mean. Geometric mean of ratios = typical saving.
   for (const a of arms.filter((x) => x !== base)) for (const kind of ["ALL", ...kinds]) {
@@ -611,8 +782,9 @@ const cmd = args._[0];
 if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
 else if (cmd === "passes") await cmdPasses();
+else if (cmd === "fix") await cmdFix();
 else if (cmd === "curve") cmdCurve();
 else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
-else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
+else { console.error("usage: run | chain | passes | fix | curve | prepare | judge | report"); process.exit(2); }
