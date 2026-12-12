@@ -1,0 +1,602 @@
+{
+  "tasks": 36,
+  "anchored_lines": 257,
+  "duplicate_line_texts": 12,
+  "duplicate_line_rate": 0.04669260700389105,
+  "span_anchor_cap": 32,
+  "tasks_over_8": 6,
+  "tasks_over_cap": 0,
+  "cap_would_miss_task_when_only_later_lines_change": 0,
+  "history": {
+    "pin~1": {
+      "n": 36,
+      "file": 0.1111111111111111,
+      "file_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span": 0,
+      "span_ci": [
+        0,
+        0
+      ],
+      "span_also_when_file": 0
+    },
+    "pin~5": {
+      "n": 36,
+      "file": 0.3888888888888889,
+      "file_ci": [
+        0.2222222222222222,
+        0.5555555555555556
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.14285714285714285
+    },
+    "pin~10": {
+      "n": 36,
+      "file": 0.6944444444444444,
+      "file_ci": [
+        0.5277777777777778,
+        0.8333333333333334
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.08
+    },
+    "pin~20": {
+      "n": 36,
+      "file": 0.8611111111111112,
+      "file_ci": [
+        0.7222222222222222,
+        0.9722222222222222
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.06451612903225806
+    },
+    "pin~40": {
+      "n": 36,
+      "file": 0.9166666666666666,
+      "file_ci": [
+        0.8055555555555556,
+        1
+      ],
+      "span": 0.1111111111111111,
+      "span_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span_also_when_file": 0.12121212121212122
+    },
+    "pin~80": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 0.3333333333333333,
+      "span_ci": [
+        0.19444444444444445,
+        0.5
+      ],
+      "span_also_when_file": 0.3333333333333333
+    }
+  },
+  "history_cap8": {
+    "pin~1": {
+      "n": 36,
+      "file": 0.1111111111111111,
+      "file_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span": 0,
+      "span_ci": [
+        0,
+        0
+      ],
+      "span_also_when_file": 0
+    },
+    "pin~5": {
+      "n": 36,
+      "file": 0.3888888888888889,
+      "file_ci": [
+        0.2222222222222222,
+        0.5555555555555556
+      ],
+      "span": 0.027777777777777776,
+      "span_ci": [
+        0,
+        0.08333333333333333
+      ],
+      "span_also_when_file": 0.07142857142857142
+    },
+    "pin~10": {
+      "n": 36,
+      "file": 0.6944444444444444,
+      "file_ci": [
+        0.5277777777777778,
+        0.8333333333333334
+      ],
+      "span": 0.027777777777777776,
+      "span_ci": [
+        0,
+        0.08333333333333333
+      ],
+      "span_also_when_file": 0.04
+    },
+    "pin~20": {
+      "n": 36,
+      "file": 0.8611111111111112,
+      "file_ci": [
+        0.7222222222222222,
+        0.9722222222222222
+      ],
+      "span": 0.027777777777777776,
+      "span_ci": [
+        0,
+        0.08333333333333333
+      ],
+      "span_also_when_file": 0.03225806451612903
+    },
+    "pin~40": {
+      "n": 36,
+      "file": 0.9166666666666666,
+      "file_ci": [
+        0.8055555555555556,
+        1
+      ],
+      "span": 0.1111111111111111,
+      "span_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span_also_when_file": 0.12121212121212122
+    },
+    "pin~80": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 0.3333333333333333,
+      "span_ci": [
+        0.19444444444444445,
+        0.5
+      ],
+      "span_also_when_file": 0.3333333333333333
+    }
+  },
+  "history_product_cap": {
+    "pin~1": {
+      "n": 36,
+      "file": 0.1111111111111111,
+      "file_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span": 0,
+      "span_ci": [
+        0,
+        0
+      ],
+      "span_also_when_file": 0
+    },
+    "pin~5": {
+      "n": 36,
+      "file": 0.3888888888888889,
+      "file_ci": [
+        0.2222222222222222,
+        0.5555555555555556
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.14285714285714285
+    },
+    "pin~10": {
+      "n": 36,
+      "file": 0.6944444444444444,
+      "file_ci": [
+        0.5277777777777778,
+        0.8333333333333334
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.08
+    },
+    "pin~20": {
+      "n": 36,
+      "file": 0.8611111111111112,
+      "file_ci": [
+        0.7222222222222222,
+        0.9722222222222222
+      ],
+      "span": 0.05555555555555555,
+      "span_ci": [
+        0,
+        0.1388888888888889
+      ],
+      "span_also_when_file": 0.06451612903225806
+    },
+    "pin~40": {
+      "n": 36,
+      "file": 0.9166666666666666,
+      "file_ci": [
+        0.8055555555555556,
+        1
+      ],
+      "span": 0.1111111111111111,
+      "span_ci": [
+        0.027777777777777776,
+        0.2222222222222222
+      ],
+      "span_also_when_file": 0.12121212121212122
+    },
+    "pin~80": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 0.3333333333333333,
+      "span_ci": [
+        0.19444444444444445,
+        0.5
+      ],
+      "span_also_when_file": 0.3333333333333333
+    }
+  },
+  "synthetic": {
+    "unrelated_line": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 0,
+      "span_ci": [
+        0,
+        0
+      ],
+      "span_also_when_file": 0
+    },
+    "insert_above": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 0,
+      "span_ci": [
+        0,
+        0
+      ],
+      "span_also_when_file": 0
+    },
+    "cited_line": {
+      "n": 36,
+      "file": 1,
+      "file_ci": [
+        1,
+        1
+      ],
+      "span": 1,
+      "span_ci": [
+        1,
+        1
+      ],
+      "span_also_when_file": 1
+    }
+  },
+  "per_task_history_pin_40": [
+    {
+      "id": "flask-1-A",
+      "repo": "flask",
+      "lines": 8,
+      "dup": 0,
+      "file": true,
+      "span": true
+    },
+    {
+      "id": "flask-1-B",
+      "repo": "flask",
+      "lines": 10,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "flask-1-C",
+      "repo": "flask",
+      "lines": 9,
+      "dup": 0,
+      "file": true,
+      "span": true
+    },
+    {
+      "id": "flask-2-A",
+      "repo": "flask",
+      "lines": 6,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "flask-2-B",
+      "repo": "flask",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "flask-2-C",
+      "repo": "flask",
+      "lines": 6,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "flask-3-A",
+      "repo": "flask",
+      "lines": 6,
+      "dup": 0,
+      "file": false,
+      "span": false
+    },
+    {
+      "id": "flask-3-B",
+      "repo": "flask",
+      "lines": 5,
+      "dup": 0,
+      "file": false,
+      "span": false
+    },
+    {
+      "id": "flask-3-C",
+      "repo": "flask",
+      "lines": 8,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-1-A",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-1-B",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-1-C",
+      "repo": "express",
+      "lines": 6,
+      "dup": 0,
+      "file": true,
+      "span": true
+    },
+    {
+      "id": "express-2-A",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-2-B",
+      "repo": "express",
+      "lines": 6,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-2-C",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-3-A",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": true
+    },
+    {
+      "id": "express-3-B",
+      "repo": "express",
+      "lines": 6,
+      "dup": 3,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "express-3-C",
+      "repo": "express",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-1-A",
+      "repo": "ripgrep",
+      "lines": 10,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-1-B",
+      "repo": "ripgrep",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-1-C",
+      "repo": "ripgrep",
+      "lines": 6,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-2-A",
+      "repo": "ripgrep",
+      "lines": 7,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-2-B",
+      "repo": "ripgrep",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-2-C",
+      "repo": "ripgrep",
+      "lines": 6,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-3-A",
+      "repo": "ripgrep",
+      "lines": 6,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-3-B",
+      "repo": "ripgrep",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "ripgrep-3-C",
+      "repo": "ripgrep",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-1-A",
+      "repo": "cobra",
+      "lines": 9,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-1-B",
+      "repo": "cobra",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-1-C",
+      "repo": "cobra",
+      "lines": 8,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-2-A",
+      "repo": "cobra",
+      "lines": 9,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-2-B",
+      "repo": "cobra",
+      "lines": 10,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-2-C",
+      "repo": "cobra",
+      "lines": 7,
+      "dup": 0,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-3-A",
+      "repo": "cobra",
+      "lines": 7,
+      "dup": 1,
+      "file": false,
+      "span": false
+    },
+    {
+      "id": "cobra-3-B",
+      "repo": "cobra",
+      "lines": 7,
+      "dup": 1,
+      "file": true,
+      "span": false
+    },
+    {
+      "id": "cobra-3-C",
+      "repo": "cobra",
+      "lines": 5,
+      "dup": 1,
+      "file": true,
+      "span": false
+    }
+  ]
+}

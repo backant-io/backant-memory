@@ -8,8 +8,9 @@ import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
+import { anchorSources, readRepoText, SAFE_PATH, citedSpans } from "../memory/staleness.js";
 
-export const SAFE_PATH = /^[\w./-]+$/;
+export { SAFE_PATH };
 
 /**
  * Stop hook: learn from doing. When a turn ends with an answer that names repo
@@ -23,7 +24,6 @@ const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
-const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
 
 /**
  * Question and answer can quote untrusted text. Neutralize the characters that
@@ -39,10 +39,10 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd
 /** File paths an answer cites, in order, deduplicated by path. */
 export function citedFiles(answer: string): string[] {
   const out: string[] = [];
-  for (const m of answer.matchAll(FILE_RE)) {
-    const f = m[1]!;
-    if (!f.includes("/") && !m[2]) continue; // a bare name like "README.md" without a line is too vague
-    if (!out.includes(f)) out.push(f);
+  for (const c of citedSpans(answer)) {
+    // a bare name like "README.md" without a line is too vague
+    if (!c.path.includes("/") && c.start == null) continue;
+    if (!out.includes(c.path)) out.push(c.path);
     if (out.length >= MAX_SOURCES) break;
   }
   return out;
@@ -99,9 +99,20 @@ async function work(input: StopInput): Promise<void> {
   if (input.stop_hook_active || !input.last_assistant_message) return;
   const paths = resolvePaths();
   const sid = input.session_id ?? "unknown";
-  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid));
+  const answer = input.last_assistant_message;
+  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), answer, takeReads(paths.dbDir, sid));
   if (!row) return;
   const cwd = input.cwd ?? process.cwd();
+  // Line hashes of what the answer cited, plus whole-file hashes for the
+  // file-level baseline. Recall flags only the cited lines unless
+  // BACKANT_STALE_MODE=file.
+  const files = new Map<string, string>();
+  for (const p of row.sources) {
+    if (p === "capture:stop") continue;
+    const text = readRepoText(cwd, p);
+    if (text != null) files.set(p, text);
+  }
+  row.sources = [...row.sources, ...anchorSources(answer, files, row.sources)];
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
   await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
+import { applyStaleness } from "../memory/staleness.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -77,14 +78,18 @@ function renderContent(h: RecallHit): string {
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
 function renderSources(h: RecallHit): string {
-  // Sources are shown inside the recall line: plain path-like strings only.
-  const all = (h.sources ?? []).filter((x) => typeof x === "string" && /^[\w.\/:@-]+$/.test(x) || x === "capture:stop");
+  const sources = h.sources ?? [];
+  // Span and blob anchors are for the staleness check. A fresh row shows the
+  // same file list as before; only a drifted citation adds a stale label.
+  const stale = sources.filter((x) => x.startsWith("stale:")).map((x) => x.slice(6));
+  const all = sources.filter((x) => typeof x === "string" && !x.startsWith("span:") && !x.startsWith("blob:") && !x.startsWith("stale:") && (/^[\w.\/:@-]+$/.test(x) || x === "capture:stop"));
   // A captured answer is model output, not verified knowledge: say so.
   const captured = all.includes("capture:stop");
   // A captured row's files are a map of where the earlier task looked: show more of them.
   const src = all.filter((x) => x !== "capture:stop").slice(0, captured ? 6 : MAX_SOURCES);
   const label = captured ? "auto-captured answer (unverified)" : "";
-  const parts = [label, src.length ? `src: ${src.join(", ")}` : ""].filter(Boolean);
+  const stalePart = stale.length ? `stale ${stale.slice(0, 4).join(", ")} — re-read` : "";
+  const parts = [label, src.length ? `src: ${src.join(", ")}` : "", stalePart].filter(Boolean);
   return parts.length ? ` [${parts.join("; ")}]` : "";
 }
 
@@ -227,7 +232,9 @@ if (isHookEntry("prompt-recall")) {
       }
 
       const fresh = filterAlreadyInjected(paths.dbDir, sessionId, hits);
-      const context = formatPromptRecall(repo, fresh, now);
+      // Check cited lines against the working tree. Unchanged lines add no text.
+      const checked = applyStaleness(cwd, fresh);
+      const context = formatPromptRecall(repo, checked, now);
       if (context) {
         emit(context);
         rememberInjected(paths.dbDir, sessionId, fresh);
