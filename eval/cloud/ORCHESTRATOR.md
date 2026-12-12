@@ -19,7 +19,7 @@ The harness drives `claude -p` (Claude Code) for each task and for the judge. We
 
 # Step 1: start the tracks
 
-For each track in eval/cloud/tracks.json except "integrator": start one cloud agent with the text of eval/cloud/GOAL.md plus "Track id", "Your branch: hillclimb/<id>" and "Focus" (eval/cloud/launch.sh does this with `grok cloud send`; set GROK_MODEL). Tell every agent the fixed EVAL_AGENT, EVAL_MODEL, JUDGE_AGENT and JUDGE_MODEL. Keep eval/cloud/launched.jsonl with the agent ids.
+For each track in eval/cloud/tracks.json except "integrator": start one cloud agent with the text of eval/cloud/GOAL.md plus "Track id", "Your branch: hillclimb/<id>" and "Focus" (eval/cloud/launch.sh does this with `grok cloud send`; set GROK_MODEL to a Grok model such as grok-4.7: without a Grok model the backend answers 429 "Buy credits or switch to a Grok model"). Tell every agent the fixed EVAL_AGENT, EVAL_MODEL, JUDGE_AGENT and JUDGE_MODEL. Keep eval/cloud/launched.jsonl with the agent ids.
 
 # Step 2: the loop (every round, about every few hours)
 
