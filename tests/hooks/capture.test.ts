@@ -1,5 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { buildCapture, citedFiles, touchedPath } from "../../src/hooks/capture.js";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildCapture, citedFiles, touchedPath, enforceCaptureCap } from "../../src/hooks/capture.js";
+import { openMemoryDb } from "../../src/memory/libsql-db.js";
 
 describe("capture (learn from doing)", () => {
   // WHY: a finished task that found where things are in the repo is the cheapest
@@ -44,5 +48,40 @@ describe("capture (learn from doing)", () => {
 
   it("ignores bare file names without a folder or line", () => {
     expect(citedFiles("see README.md and docs/a.md and x.ts:3")).toEqual(["docs/a.md", "x.ts"]);
+  });
+});
+
+describe("capture cap", () => {
+  let tempDir: string;
+  afterEach(() => { if (tempDir) rmSync(tempDir, { recursive: true, force: true }); });
+
+  it("keeps the four newest captures for the repo and leaves other rows", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "cap-"));
+    const db = await openMemoryDb({ localPath: join(tempDir, "mem.db"), repo: "o/r" });
+    const insert = async (id: string, created: string, sources: string, repo = "o/r", type = "observation") => {
+      await db.run(
+        `INSERT INTO memory (id,repo,tier,type,content,sources,weight,created,last_reinforced)
+         VALUES (?,?, 'stm', ?, ?, ?, 1, ?, ?)`,
+        [id, repo, type, id, sources, created, created],
+      );
+      await db.run(
+        "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)",
+        [id, id],
+      );
+    };
+    await insert("old", "2026-01-01T00:00:00.000Z", '["src/a.ts","capture:stop"]');
+    await insert("b", "2026-01-02T00:00:00.000Z", '["src/b.ts","capture:stop"]');
+    await insert("c", "2026-01-03T00:00:00.000Z", '["src/c.ts","capture:stop"]');
+    await insert("d", "2026-01-04T00:00:00.000Z", '["src/d.ts","capture:stop"]');
+    await insert("new", "2026-01-05T00:00:00.000Z", '["src/e.ts","capture:stop"]');
+    await insert("fact", "2026-01-01T00:00:00.000Z", "[]", "o/r", "fact");
+    await insert("other-repo", "2026-01-01T00:00:00.000Z", '["src/a.ts","capture:stop"]', "o/other");
+    const dropped = await enforceCaptureCap(db, "o/r", "new");
+    expect(dropped).toEqual(["old"]);
+    const left = await db.all<{ id: string }>("SELECT id FROM memory ORDER BY id");
+    expect(left.map((r) => r.id)).toEqual(["b", "c", "d", "fact", "new", "other-repo"]);
+    const fts = await db.get<{ c: number }>("SELECT COUNT(*) AS c FROM memory_fts WHERE content = 'old'");
+    expect(fts?.c).toBe(0);
+    await db.close();
   });
 });
