@@ -446,6 +446,15 @@ async function cmdPasses() {
   }
 }
 
+function judgedSummary(rows, asPercent = false) {
+  const j = rows.filter((r) => r.judge);
+  if (!j.length) return "-";
+  const ok = j.filter((r) => r.judge.correct).length;
+  const err = j.filter((r) => r.judge.error).length;
+  const main = asPercent ? `${(100 * ok / j.length).toFixed(0)}%` : `${ok}/${j.length}`;
+  return err ? `${main} (${err} unusable)` : main;
+}
+
 // ---- curve: learning per pass ------------------------------------------------
 // Per system and pass: mean tokens, time and judged correctness, and the paired
 // ratio to "none" on the same fold. Research sessions are added as overhead, so
@@ -468,8 +477,7 @@ function cmdCurve() {
       }
       return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
     };
-    const j = rs.filter((r) => r.judge);
-    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
+    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${judgedSummary(rs)}`);
   }
   lines.push("whole run (passes + research): system, tokens, minutes, research share");
   for (const s of sys) {
@@ -498,6 +506,12 @@ function cmdPrepare() {
 
 // ---- judge --------------------------------------------------------------------
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
+function judgeSpend(j) {
+  if (!j) return { total_tokens: null, cost_usd: null, turns: null };
+  const u = parseUsage(j);
+  return { total_tokens: j.usage ? u.total_tokens : null, cost_usd: u.cost_usd, turns: u.turns };
+}
+
 function judgeOne(task, answer) {
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
   const judgeHome = JUDGE_AGENT === "grok" ? mkdtempSync(join(tmpdir(), "memjudge-")) : null;
@@ -509,17 +523,32 @@ function judgeOne(task, answer) {
     ? { ...process.env, GROK_HOME: judgeHome }
     : process.env;
   return new Promise((done) => {
+    const started = Date.now();
     const p = spawn(bin, argv, { cwd: judgeHome ?? undefined, stdio: ["ignore", "pipe", "pipe"], env });
     let out = "";
     p.stdout.on("data", (c) => (out += c));
     p.on("close", () => {
+      // A usable grade is one boolean per required fact plus a boolean
+      // contradiction. A truthy count, a string "false", or a short array used
+      // to count as correct, and a reply that did not parse was dropped.
+      let j = null;
+      try { j = JSON.parse(out); } catch { j = null; }
+      const spend = judgeSpend(j);
+      const meta = { judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL, duration_ms: Date.now() - started, ...spend };
       try {
-        const j = JSON.parse(out);
+        if (!j) throw new Error("stdout");
         const text = j.result ?? j.text ?? "";
         const v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-        const hit = v.facts.filter(Boolean).length;
-        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction, judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL });
-      } catch { done(null); }
+        const factsOk = Array.isArray(v.facts) && v.facts.length === task.facts.length && v.facts.every((x) => typeof x === "boolean");
+        if (!factsOk || typeof v.contradiction !== "boolean") {
+          done({ ...meta, score: 0, correct: false, facts: v.facts ?? null, contradiction: v.contradiction ?? null, error: "shape" });
+          return;
+        }
+        const hit = v.facts.filter((x) => x === true).length;
+        done({ ...meta, score: hit / task.facts.length, correct: hit === task.facts.length && v.contradiction === false, facts: v.facts, contradiction: v.contradiction, error: null });
+      } catch {
+        done({ ...meta, score: 0, correct: false, facts: null, contradiction: null, error: "parse" });
+      }
     });
   });
 }
@@ -569,8 +598,7 @@ function cmdReport() {
   for (const a of arms) for (const kind of ["ALL", ...kinds]) {
     const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
     if (!rs.length) continue;
-    const judged = rs.filter((r) => r.judge);
-    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judged.length ? (100 * judged.filter((r) => r.judge.correct).length / judged.length).toFixed(0) + "%" : "-"}`);
+    lines.push(`${a.padEnd(8)} ${kind.padEnd(4)} ${String(rs.length).padEnd(3)} ${String(Math.round(agg(rs, (r) => r.total_tokens))).padStart(12)}  ${agg(rs, (r) => r.cost_usd ?? 0).toFixed(3)}  ${agg(rs, (r) => r.turns).toFixed(1).padStart(5)}  ${(agg(rs, (r) => r.duration_ms) / 1000).toFixed(1).padStart(6)}  ${judgedSummary(rs, true)}`);
   }
   // Paired per task: ratio of arm mean to base mean. Geometric mean of ratios = typical saving.
   for (const a of arms.filter((x) => x !== base)) for (const kind of ["ALL", ...kinds]) {
@@ -595,9 +623,9 @@ function cmdReport() {
     const tot = new Map();
     for (const r of chainRows) {
       const k = `${r.arm}|${r.chain}|${r.rep}`;
-      const t = tot.get(k) ?? { tok: 0, ms: 0, steps: 0, correct: 0, judged: 0 };
+      const t = tot.get(k) ?? { tok: 0, ms: 0, steps: 0, correct: 0, judged: 0, unusable: 0 };
       t.tok += r.total_tokens; t.ms += r.duration_ms; t.steps++;
-      if (r.judge) { t.judged++; t.correct += r.judge.correct ? 1 : 0; }
+      if (r.judge) { t.judged++; t.correct += r.judge.correct ? 1 : 0; t.unusable += r.judge.error ? 1 : 0; }
       tot.set(k, t);
     }
     lines.push("chain totals (mean per chain run): arm, tokens, minutes, steps, correct");
@@ -605,7 +633,9 @@ function cmdReport() {
       const ts = [...tot.entries()].filter(([k]) => k.startsWith(a + "|")).map(([, v]) => v);
       if (!ts.length) continue;
       const judged = ts.reduce((x, t) => x + t.judged, 0);
-      lines.push(`  ${a.padEnd(22)} ${String(Math.round(mean(ts.map((t) => t.tok)))).padStart(10)}  ${(mean(ts.map((t) => t.ms)) / 60000).toFixed(1)}  ${mean(ts.map((t) => t.steps)).toFixed(1)}  ${judged ? (100 * ts.reduce((x, t) => x + t.correct, 0) / judged).toFixed(0) + "%" : "-"}`);
+      const unusable = ts.reduce((x, t) => x + t.unusable, 0);
+      const pct = judged ? `${(100 * ts.reduce((x, t) => x + t.correct, 0) / judged).toFixed(0)}%` : "-";
+      lines.push(`  ${a.padEnd(22)} ${String(Math.round(mean(ts.map((t) => t.tok)))).padStart(10)}  ${(mean(ts.map((t) => t.ms)) / 60000).toFixed(1)}  ${mean(ts.map((t) => t.steps)).toFixed(1)}  ${pct}${unusable ? ` (${unusable} unusable)` : ""}`);
     }
   }
   console.log(lines.join("\n"));
