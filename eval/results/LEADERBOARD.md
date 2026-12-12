@@ -23,7 +23,7 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | capture-content | not measured | none; the read_file gap it found is fixed on main |
 | capture-filter | not measured; edit reverted | none |
 | decay-forgetting | not measured | unmeasured cap of 4 capture rows; not merged |
-| hook-latency | hook ms only: Read p50 81.8→30.3, p95 89.3→36.2 (n=30). Not a token win | not merged |
+| hook-latency | r1 Read p50 81.8→30.3 ms. r2 warm recall p50 107.2→62.2 ms, injected text unchanged (977 bytes). Not a token win | not merged |
 | injection-wording | not measured | none |
 | k-and-length | not measured | unmeasured per-hit budget; not merged |
 | long-horizon | not measured | none |
@@ -35,8 +35,10 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | compaction | not measured | unmeasured refill after a small compact window; not merged |
 | query-formulation | not measured. Proxy only: lexical FTS first hit 19/24 vs 16/24 on pass 2, one loss (ripgrep-2-C) | unmeasured `lexicalCue`; not merged |
 | relevance-gate | not measured. Offline: cosine ≥ 0.40 and margin ≥ 0.04 injected a cross-area row on 0 of 24 gold cues | unmeasured gate; not merged |
+| code-change-tasks | not measured. Separate file `eval/tasks/code-change.jsonl`; shared task sets untouched | not merged |
+| competitor-claude-mem | save-and-find canary passed (own dir and port, telemetry off, home unchanged). DEV ranking did not run | not merged; not a token win |
 
-Twelve tracks have no branch yet.
+Ten tracks have no branch yet.
 
 ## Save-and-find canaries (empty stores, no model)
 
