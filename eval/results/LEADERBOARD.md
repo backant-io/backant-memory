@@ -40,6 +40,8 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 
 Ten tracks have no branch yet.
 
+Probe agent `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` is checking whether a fresh boot has `XAI_API_KEY`, and if it does, running `flask-1-A` and `flask-2-A` on `none` and `auto`.
+
 ## Save-and-find canaries (empty stores, no model)
 
 | system | result |
