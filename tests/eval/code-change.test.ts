@@ -1,12 +1,10 @@
+import { createClient } from "@libsql/client";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyEdits, countMemoryRows, materializeRepo, memoryOrigin, runHiddenTest } from "../../eval/code-change.mjs";
-
-const require = createRequire(import.meta.url);
 const dirs: string[] = [];
 const tmp = () => {
   const d = mkdtempSync(join(tmpdir(), "cchange-"));
@@ -62,15 +60,14 @@ describe("code-change sandbox", () => {
     expect(runHiddenTest({ cwd: dest, source: hidden }).pass).toBe(true);
   });
 
-  it("counts rows in a sqlite memory file and treats a missing home as empty", () => {
+  it("counts rows in a sqlite memory file and treats a missing home as empty", async () => {
     const home = tmp();
     mkdirSync(join(home, "memory"), { recursive: true });
-    const { DatabaseSync } = require("node:sqlite");
-    const db = new DatabaseSync(join(home, "memory", "ns-x.db"));
-    db.exec("create table memory (id text)");
-    db.exec("insert into memory (id) values ('a'), ('b')");
-    db.close();
-    expect(countMemoryRows(home).rows).toBe(2);
-    expect(countMemoryRows(tmp()).rows).toBe(0);
+    const client = createClient({ url: `file:${join(home, "memory", "ns-x.db")}` });
+    await client.execute("create table memory (id text)");
+    await client.execute("insert into memory (id) values ('a'), ('b')");
+    client.close();
+    expect((await countMemoryRows(home)).rows).toBe(2);
+    expect((await countMemoryRows(tmp())).rows).toBe(0);
   });
 });

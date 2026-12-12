@@ -519,10 +519,10 @@ async function ensureEmbedder() {
 
 async function settleCapture(store, beforeRows) {
   const deadline = Date.now() + Number(args["capture-wait"] ?? 20000);
-  let cur = countMemoryRows(store);
+  let cur = await countMemoryRows(store);
   while (cur.rows <= beforeRows && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 500));
-    cur = countMemoryRows(store);
+    cur = await countMemoryRows(store);
   }
   return cur;
 }
@@ -589,11 +589,11 @@ async function cmdFix() {
         try {
           materializeRepo({ src: join(REPOS, t.repo_dir), dest: sandbox, edits: t.edits, origin: t.repo });
           copyNodeModules(deps.get(t.repo_dir), sandbox);
-          const before = countMemoryRows(store);
+          const before = await countMemoryRows(store);
           const armObj = fixArm(s, store, deny);
           const r = await runOne({ ...t, repo_dir: sandbox }, s, rep, null, armObj);
           const grade = runHiddenTest({ cwd: sandbox, source: t.test });
-          const mem = (armObj.hooks?.Stop || armObj.hooks?.PostToolUse) ? await settleCapture(store, before.rows) : countMemoryRows(store);
+          const mem = (armObj.hooks?.Stop || armObj.hooks?.PostToolUse) ? await settleCapture(store, before.rows) : await countMemoryRows(store);
           record({ ...r, test_pass: grade.pass, test_output: grade.output, memory_rows: mem.rows, memory_bytes: mem.bytes, phase: `pass${fi + 1}`, fold, system: s });
         } finally { rmSync(sandbox, { recursive: true, force: true }); }
       });
@@ -601,7 +601,7 @@ async function cmdFix() {
     await pool(jobs);
   }
   for (const s of systems) for (let rep = 0; rep < reps; rep++) {
-    const st = countMemoryRows(join(storeRoot, s, String(rep)));
+    const st = await countMemoryRows(join(storeRoot, s, String(rep)));
     process.stderr.write(`store ${s} rep${rep}: ${st.rows} rows, ${st.bytes} bytes\n`);
   }
 }
