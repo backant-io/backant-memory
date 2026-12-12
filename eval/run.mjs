@@ -409,7 +409,7 @@ function systemArm(name, store) {
 }
 
 async function cmdPasses() {
-  const tasks = readJsonl(args.tasks);
+  const tasks = readJsonl(args.tasks).filter((t) => !args.only || args.only.split(",").includes(t.id));
   const systems = String(args.systems ?? "none,log,kg,basic,backant").split(",");
   const reps = Number(args.reps ?? 1);
   const folds = String(args.folds ?? "A,B,C").split(",");
