@@ -8,6 +8,7 @@ export default defineConfig({
     "src/hooks/prompt-recall.ts",
     "src/hooks/session-summary.ts",
     "src/hooks/capture.ts",
+    "src/hooks/capture-worker.ts",
     "src/postinstall.ts",
     // Library surface consumed by backant-kairos (package.json "exports").
     "src/index.ts",

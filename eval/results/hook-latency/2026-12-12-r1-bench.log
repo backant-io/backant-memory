@@ -1,0 +1,27 @@
+# before (dist at 34a3a17), n=30, mock embed, port 9 cold
+node-noop	{"n":30,"min":18.7,"p50":21.7,"p95":25.8,"max":26.8,"mean":21.7,"code":0,"outBytes":0}
+capture-posttool-read	{"n":30,"min":78.8,"p50":81.8,"p95":89.3,"max":89.3,"mean":82.8,"code":0,"outBytes":0}
+prompt-recall-cold-empty	{"n":30,"min":133,"p50":142,"p95":150.8,"max":152.9,"mean":141.2,"code":0,"outBytes":0}
+seed-worker	{"ms":140.2,"code":0}
+prompt-recall-cold-seeded-samecue	{"n":30,"min":88.7,"p50":94.4,"p95":115.2,"max":146.1,"mean":96.9,"code":0,"outBytes":0}
+prompt-recall-cold-seeded-newcue	{"n":30,"min":130.4,"p50":133.4,"p95":140.9,"max":142.3,"mean":134.2,"code":0,"outBytes":977}
+capture-stop-spawn-only	{"n":30,"min":78.8,"p50":102.1,"p95":117.8,"max":118.5,"mean":101.4,"code":0,"outBytes":0}
+prompt-recall-warm-newcue	{"n":30,"min":107,"p50":110.9,"p95":119,"max":132.1,"mean":111.7,"code":0,"outBytes":0}
+prompt-recall-warm-samecue	{"n":30,"min":105.2,"p50":110.6,"p95":117.3,"max":123.3,"mean":111.7,"code":0,"outBytes":0}
+
+# after (thin capture.js + capture-worker.js), same bench
+node-noop	{"n":30,"min":17.9,"p50":21.3,"p95":24.9,"max":26.6,"mean":21.5,"code":0,"outBytes":0}
+capture-posttool-read	{"n":30,"min":27.1,"p50":30.3,"p95":36.2,"max":38.7,"mean":30.6,"code":0,"outBytes":0}
+prompt-recall-cold-empty	{"n":30,"min":130.9,"p50":141.4,"p95":146.9,"max":150.9,"mean":140.2,"code":0,"outBytes":0}
+seed-worker	{"ms":165.9,"code":0}
+prompt-recall-cold-seeded-samecue	{"n":30,"min":89.1,"p50":94,"p95":99.4,"max":133.5,"mean":95.6,"code":0,"outBytes":0}
+prompt-recall-cold-seeded-newcue	{"n":30,"min":132.4,"p50":138.4,"p95":146.4,"max":147,"mean":140.2,"code":0,"outBytes":977}
+capture-stop-spawn-only	{"n":30,"min":29.3,"p50":51.7,"p95":75.6,"max":77.1,"mean":53,"code":0,"outBytes":0}
+prompt-recall-warm-newcue	{"n":30,"min":104.2,"p50":107.2,"p95":111.8,"max":128.7,"mean":107.9,"code":0,"outBytes":0}
+prompt-recall-warm-samecue	{"n":30,"min":100.9,"p50":103.6,"p95":112.5,"max":114.7,"mean":105,"code":0,"outBytes":0}
+
+# passes
+# EVAL_AGENT=grok ... node eval/run.mjs passes ... --systems none,auto --reps 3
+# exit 4: EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run
+# XAI_API_KEY unset, grok CLI missing, ~/.grok/auth.json absent
+# no jsonl written

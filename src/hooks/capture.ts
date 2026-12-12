@@ -1,13 +1,8 @@
 import { isHookEntry } from "./is-entry.js";
 import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
-import { buildMemoryContext } from "../memory/context.js";
-import { writeStm } from "../tools/memory/write-stm.js";
-import { Embedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
-import { readStashedPrompt } from "./prompt-recall.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { isAbsolute, join, normalize, relative } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative } from "node:path";
 
 export const SAFE_PATH = /^[\w./-]+$/;
 
@@ -92,20 +87,7 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
 }
 
-interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
-
-async function work(input: StopInput): Promise<void> {
-  if (input.stop_hook_active || !input.last_assistant_message) return;
-  const paths = resolvePaths();
-  const sid = input.session_id ?? "unknown";
-  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid));
-  if (!row) return;
-  const cwd = input.cwd ?? process.cwd();
-  const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
-  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
-  await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
-  await ctx.db.close();
-}
+export interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
 
 function readStdin(): Promise<string> {
   return new Promise((resolve) => {
@@ -117,24 +99,30 @@ function readStdin(): Promise<string> {
   });
 }
 
+function workerScript(): string {
+  return join(dirname(process.argv[1] ?? ""), "capture-worker.js");
+}
+
 if (isHookEntry("capture")) {
   void (async () => {
+    // Old callers ran `capture.js --worker` in-process. Keep that contract, but
+    // in the worker bundle so this file stays free of the database driver.
     if (process.argv.includes("--worker")) {
-      const deadline = setTimeout(() => process.exit(0), 30_000);
-      deadline.unref();
-      try { await work(JSON.parse(process.env.BACKANT_CAPTURE_INPUT ?? "{}") as StopInput); } catch { /* best-effort */ }
-      process.exit(0);
+      const child = spawn(process.execPath, [workerScript()], { stdio: "inherit", env: process.env });
+      child.on("close", (code) => process.exit(code ?? 0));
+      return;
     }
     try {
       const raw = (await readStdin()) || "{}";
       const input = JSON.parse(raw) as StopInput;
-      // PostToolUse: only note the path (fast, in-process), no worker.
+      // PostToolUse fires on every Read. It only appends a path, so it must not
+      // load the database driver (that import dominated hook startup).
       if (input.hook_event_name === "PostToolUse") {
         const p = touchedPath(input.cwd ?? process.cwd(), input.tool_name ?? "", input.tool_input ?? {});
         if (p) recordRead(resolvePaths().dbDir, input.session_id ?? "unknown", p);
         process.exit(0);
       }
-      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: raw } });
+      const child = spawn(process.execPath, [workerScript()], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: raw } });
       child.unref();
     } catch { /* never fail the hook */ }
     process.exit(0);
