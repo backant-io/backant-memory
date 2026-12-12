@@ -37,10 +37,12 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | relevance-gate | not measured. Offline: cosine ≥ 0.40 and margin ≥ 0.04 injected a cross-area row on 0 of 24 gold cues | unmeasured gate; not merged |
 | code-change-tasks | not measured. Separate file `eval/tasks/code-change.jsonl`; shared task sets untouched | not merged |
 | competitor-claude-mem | save-and-find canary passed (own dir and port, telemetry off, home unchanged). DEV ranking did not run | not merged; not a token win |
+| agent-cli | not measured. Canary: CLI writes are visible to hook recall, and a credentialed GitHub remote keeps Flask and Express in different stores | not merged; not a token win |
+| judge-reliability | model round did not start. Offline: a malformed judge reply is now `correct: false` (`shape` or `parse`) instead of dropped or counted correct. Prompt unchanged | not merged; not a token win |
 
-Ten tracks have no branch yet.
+Eight tracks have no branch yet.
 
-Probe agent `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` is checking whether a fresh boot has `XAI_API_KEY`, and if it does, running `flask-1-A` and `flask-2-A` on `none` and `auto`.
+Probe `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` booted a fresh VM from `hillclimb/main` at `cb1cfc2`. `XAI_API_KEY` was unset and `~/.grok/auth.json` was absent there too, so the two-task DEV run did not start.
 
 ## Save-and-find canaries (empty stores, no model)
 
