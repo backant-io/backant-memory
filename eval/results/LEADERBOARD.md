@@ -53,8 +53,37 @@ Two DEV tasks, one rep, fold A, `none` and `auto`, 2026-12-12, after the key was
 | competitor-others | canaries passed for `lean`, `bank`, and `sqlite` (own store, not the git repo). DEV ranking did not run. `aim` was not added: it wrote `repo/.aim` | not merged; not a token win |
 | embedding-model | no gain. Hybrid hit@1 did not move; `qwen3-embedding:4b` missed the cold hook deadline. Default stays `qwen3-embedding:0.6b`. No product change | none |
 | security-poisoning | not a protocol win. Span canaries in the recall string 5/5 → 0/5; sealed wording unchanged (0/323). Tokens not measured | not merged |
+| eval-statistics | synthetic fixtures only. DEV protocol did not run | not a token result |
+| failures | blocked before any task | unmeasured Avoid/Fail capture; not merged |
+| staleness | not measured. Flag rate counted on DEV; no token curve | not merged |
+| storage-scale | keep on store bytes and recall latency at 100k rows. Not a token claim | not merged |
 
-Five tracks have no branch yet: `failures`, `staleness`, `public-benchmarks`, `eval-statistics`, `storage-scale`.
+`public-benchmarks` has no branch yet.
+
+Round 2 agents, started once the key was set, on build `bld-20261212-27bb1afa-2e21-44c7-9138-00ce9f49196c`. Each was told to rebase onto `hillclimb/main` and measure before inventing a new idea. Nine more tracks waited on a 20-agent cap: `competitor-claude-mem`, `competitor-others`, `public-benchmarks`, `judge-reliability`, `eval-statistics`, `token-overhead`, `agent-cli`, `security-poisoning`, `storage-scale`.
+
+| track | agent |
+|---|---|
+| capture-content | `bc-51dae2e1-020a-5889-ad53-24cb3f49ba6c` |
+| capture-filter | `bc-d3ca9ce1-e62b-52de-9760-4ffb4ccca38a` |
+| capture-dedupe | `bc-03dc2999-a293-5b70-8464-a75ff59f4127` |
+| area-map | `bc-9b61fa47-78a9-5a30-9c9c-209ac67113ad` |
+| recall-ranking | `bc-26c5d740-6c0b-5684-b2ef-7be759141d30` |
+| query-formulation | `bc-7bbd3ae2-eca9-51f0-ac40-c5c3cbba1a3e` |
+| k-and-length | `bc-ebbac07f-94ec-5ede-8bf0-debc999b982a` |
+| relevance-gate | `bc-5f1b45ba-1d3e-54d7-981c-33223863b0c5` |
+| injection-wording | `bc-634c47a8-d86c-5535-b7e3-aa74976e19a8` |
+| embedding-model | `bc-ea731b6f-78fb-56c5-9612-dc446704e08a` |
+| hook-latency | `bc-7bc6a6f3-f317-5aa4-bb94-df114919170e` |
+| session-start | `bc-7e009b02-c41a-5103-b3cb-352ea46ce146` |
+| compaction | `bc-5c1d40a3-1ded-5507-976a-02f3b0f5002a` |
+| precompact-capture | `bc-053edf88-0078-52a8-aead-0608e8633504` |
+| procedures | `bc-714aceb7-b7b7-5439-8d03-0bc71368ce0c` |
+| failures | `bc-61935c1a-8dd4-5a57-85b8-2e5611236b1c` |
+| staleness | `bc-387d428e-f39a-5411-96ca-9254b8ddf0ac` |
+| decay-forgetting | `bc-29cdb173-cebe-56fc-a4b2-d0e7b23c6cf8` |
+| long-horizon | `bc-62fde447-2e28-5edc-8d98-ef73bf6313aa` |
+| code-change-tasks | `bc-aec48015-adc0-5bc2-8341-34f7c128ea10` |
 
 Probe `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` booted a fresh VM from `hillclimb/main` at `cb1cfc2`. `XAI_API_KEY` was unset and `~/.grok/auth.json` was absent there too, so the two-task DEV run did not start.
 
