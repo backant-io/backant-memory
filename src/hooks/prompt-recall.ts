@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
-import { recall, type RecallHit } from "../tools/memory/recall.js";
+import { cosineSimilarity, recall, type RecallHit } from "../tools/memory/recall.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -34,6 +34,14 @@ const INJECTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Rows injected at session start (or with no embedding) — never re-inject per prompt. */
 const SKIP_TYPES = new Set(["handoff_brief", "task_state", "session_summary"]);
 const TRIVIAL = new Set(["y", "yes", "no", "ok", "okay", "go", "continue", "proceed", "next", "thanks", "thank you", "done", "sure"]);
+// Raw cosine, not the 0.4-weighted fusion term. A same-area capture of a
+// different question in that area still lands near 0.44 (measured on
+// qwen3-embedding:0.6b), so the floor is 0.40, not higher. The 0.04 gap is what
+// drops a cue that matches every row about the same. The fused score cannot do
+// this — bm25 is normalized, so one shared word makes the wrong area look perfect.
+const MIN_INJECT_COSINE = 0.4;
+const MIN_INJECT_COSINE_MARGIN = 0.04;
+const COSINE_TIE = 0.01;
 
 export function shouldRecallPrompt(prompt: string): boolean {
   const p = prompt.trim();
@@ -86,6 +94,28 @@ function renderSources(h: RecallHit): string {
   const label = captured ? "auto-captured answer (unverified)" : "";
   const parts = [label, src.length ? `src: ${src.join(", ")}` : ""].filter(Boolean);
   return parts.length ? ` [${parts.join("; ")}]` : "";
+}
+
+/**
+ * Inject nothing when no hit is a distinctive match for this cue.
+ * Hits without a breakdown (cache rows from before cosine was stored) are
+ * returned unchanged: this gate must not drop them for lack of a signal.
+ * A tie within COSINE_TIE stays; the margin is measured against the next hit
+ * outside that tie, so two equal top rows are not treated as "no margin".
+ */
+export function gateRelevantHits(hits: RecallHit[]): RecallHit[] {
+  if (hits.length === 0) return [];
+  const cosines = hits.map((h) => cosineSimilarity(h.breakdown));
+  if (cosines.some((c) => c === null)) return hits;
+  const ranked = hits
+    .map((h, i) => ({ h, cos: cosines[i]! }))
+    .sort((a, b) => b.cos - a.cos);
+  const top = ranked[0]!.cos;
+  const cluster = ranked.filter((x) => top - x.cos <= COSINE_TIE);
+  const rest = ranked.find((x) => top - x.cos > COSINE_TIE);
+  const second = rest?.cos ?? 0;
+  if (top < MIN_INJECT_COSINE || top - second < MIN_INJECT_COSINE_MARGIN) return [];
+  return cluster.map((x) => x.h);
 }
 
 export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {
@@ -222,11 +252,13 @@ if (isHookEntry("prompt-recall")) {
         const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
         const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
         const embedder = new Embedder({ client, model: paths.embeddingModel });
-        hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
+        hits = await recall({ db: ctx.db, embedder, caller: "prompt", includeBreakdown: true, input: { cue, k: K } });
         repo = ctx.db.repo || cwd;
       }
 
-      const fresh = filterAlreadyInjected(paths.dbDir, sessionId, hits);
+      // Gate on the full list first. Dropping already-shown rows before the
+      // margin check would promote a weak leftover into a "single hit" and inject it.
+      const fresh = filterAlreadyInjected(paths.dbDir, sessionId, gateRelevantHits(hits));
       const context = formatPromptRecall(repo, fresh, now);
       if (context) {
         emit(context);
