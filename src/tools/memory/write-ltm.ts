@@ -41,7 +41,7 @@ export async function writeLtm(deps: WriteLtmDeps): Promise<{
         sql: `INSERT INTO memory
                 (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                  dream_citations, act_citations, revision_count, embedding)
-              VALUES (?, ?, 'ltm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, vector32(?))`,
+              VALUES (?, ?, 'ltm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, vector8(?))`,
         args: [
           id,
           repo,

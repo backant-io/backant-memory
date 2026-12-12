@@ -120,7 +120,7 @@ export async function procedureOutcome(deps: ProcedureOutcomeDeps): Promise<Proc
   const stmts: { sql: string; args: any[] }[] = [
     {
       sql: embJson
-        ? "UPDATE memory SET content = ?, last_reinforced = ?, embedding = vector32(?) WHERE id = ?"
+        ? "UPDATE memory SET content = ?, last_reinforced = ?, embedding = vector8(?) WHERE id = ?"
         : "UPDATE memory SET content = ?, last_reinforced = ? WHERE id = ?",
       args: embJson
         ? [storedJson, now, embJson, deps.input.procedure_id]

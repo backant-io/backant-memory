@@ -50,7 +50,7 @@ export async function reviseLtm(deps: ReviseLtmDeps): Promise<{
       ],
     },
     {
-      sql: "UPDATE memory SET content = ?, revision_count = ?, last_reinforced = ?, embedding = vector32(?) WHERE id = ?",
+      sql: "UPDATE memory SET content = ?, revision_count = ?, last_reinforced = ?, embedding = vector8(?) WHERE id = ?",
       args: [deps.new_content, newVersion, now, embJson, deps.id],
     },
     {

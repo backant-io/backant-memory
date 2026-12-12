@@ -7,8 +7,9 @@ export function decodeEmbedding(buf: Buffer): Float32Array {
 }
 
 /**
- * Render an embedding as a JSON array string for libSQL's `vector32('[…]')`,
- * which is how vectors are inserted and compared (`vector_distance_cos`).
+ * Render an embedding as a JSON array string for libSQL's vector functions.
+ * Writers bind it with `vector8(?)`. Recall quantizes legacy `vector32` blobs
+ * before `vector_distance_cos`.
  */
 export function embeddingToJson(vec: Float32Array | number[]): string {
   return "[" + Array.from(vec).join(",") + "]";

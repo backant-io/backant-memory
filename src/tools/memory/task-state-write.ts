@@ -68,7 +68,7 @@ export async function taskStateWrite(deps: TaskStateWriteDeps): Promise<{ id: st
     await deps.db.batch([
       {
         sql: `UPDATE memory
-                SET content = ?, weight = ?, last_reinforced = ?, embedding = vector32(?)
+                SET content = ?, weight = ?, last_reinforced = ?, embedding = vector8(?)
               WHERE id = ?`,
         args: [content, weight, now, json, id],
       },
@@ -92,7 +92,7 @@ export async function taskStateWrite(deps: TaskStateWriteDeps): Promise<{ id: st
         sql: `INSERT INTO memory
                 (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                  dream_citations, act_citations, revision_count, embedding)
-              VALUES (?, ?, 'ltm', 'task_state', ?, ?, ?, ?, ?, 0, 0, 0, vector32(?))`,
+              VALUES (?, ?, 'ltm', 'task_state', ?, ?, ?, ?, ?, 0, 0, 0, vector8(?))`,
         args: [id, repo, content, JSON.stringify([`epic:${deps.input.epic_id}`]), weight, now, now, json],
       },
       {
