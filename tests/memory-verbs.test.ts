@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openMemoryDb } from "../src/memory/libsql-db.js";
@@ -196,6 +197,43 @@ describe("the four memory verbs the office CLI exposes", () => {
       expect(err.message).toContain("http://127.0.0.1:9");
     } finally {
       process.env = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // WHY: serve and the hooks pass kairosHome from BACKANT_MEMORY_HOME. The verbs
+  // used to open the default ~/.claude/kairos instead, so an eval store and a
+  // hook never saw a CLI write.
+  it("opens BACKANT_MEMORY_HOME, the same home serve and the hooks use", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-verbs-home-"));
+    const repo = join(dir, "repo");
+    const home = join(dir, "home");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/example-owner/example-repo"], { cwd: repo });
+    const prevHome = process.env.BACKANT_MEMORY_HOME;
+    const prevDb = process.env.BACKANT_MEMORY_DB;
+    delete process.env.BACKANT_MEMORY_DB;
+    process.env.BACKANT_MEMORY_HOME = home;
+    try {
+      const s = await openCliStore(repo);
+      s.embedder = fakeEmbedder;
+      const written = await runWrite(s, {
+        tier: "stm", type: "observation", content: "quillwort home-scoped row", source: "s",
+      });
+      await s.db.close();
+      const again = await openCliStore(repo);
+      const row = await again.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [written.id]);
+      expect(row?.id).toBe(written.id);
+      await again.db.close();
+      const named = existsSync(join(home, "memory", "ns-example-owner.db"));
+      const local = existsSync(join(home, "memory", "ns-__local__.db"));
+      expect(named || local).toBe(true);
+    } finally {
+      if (prevHome === undefined) delete process.env.BACKANT_MEMORY_HOME;
+      else process.env.BACKANT_MEMORY_HOME = prevHome;
+      if (prevDb === undefined) delete process.env.BACKANT_MEMORY_DB;
+      else process.env.BACKANT_MEMORY_DB = prevDb;
       rmSync(dir, { recursive: true, force: true });
     }
   });

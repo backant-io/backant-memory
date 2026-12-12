@@ -68,10 +68,14 @@ export async function openCliStore(cwd: string = process.cwd()): Promise<CliStor
     const db = await openMemoryDb({ localPath: override, repo });
     return { db, repo, embedder };
   }
+  // Same home as `serve` and the hooks. Without kairosHome the verbs write
+  // ~/.claude/kairos while BACKANT_MEMORY_HOME points the hooks at an empty
+  // store, so a CLI write is invisible to recall.
   const ctx = await buildMemoryContext({
     workspaceCwd: cwd,
     embeddingModel: paths.embeddingModel,
     forceLocal: true,
+    kairosHome: paths.home,
   });
   return { db: ctx.db, repo: ctx.repo, embedder };
 }
