@@ -257,6 +257,26 @@ function repCI(perRep, key) {
   return { lo: Math.exp(m - half), hi: Math.exp(m + half), logSd: s, n: xs.length };
 }
 
+// How far apart the two arms start, as a fraction of the rep's start span.
+// System-then-task is about 0.5. Rotating the first arm is about 0.
+// No timestamps: null, and a win is not blocked (older files have none).
+function scheduleGap(rows, arm, base) {
+  const reps = [...new Set(rows.filter((r) => (r.arm === arm || r.arm === base) && !isResearch(r)).map((r) => Number(r.rep)))];
+  let max = null;
+  for (const rep of reps) {
+    const mine = rows.filter((r) => (r.arm === arm || r.arm === base) && !isResearch(r) && Number(r.rep) === rep);
+    if (!mine.length || mine.some((r) => r.started_at == null || !Number.isFinite(Number(r.started_at)))) return null;
+    const starts = (name) => mine.filter((r) => r.arm === name).map((r) => Number(r.started_at)).sort((a, b) => a - b);
+    const a = starts(arm), b = starts(base);
+    if (!a.length || !b.length) return null;
+    const mid = (xs) => xs.length % 2 ? xs[xs.length >> 1] : (xs[(xs.length >> 1) - 1] + xs[xs.length >> 1]) / 2;
+    const span = Math.max(...a, ...b) - Math.min(...a, ...b);
+    const gap = span > 0 ? Math.abs(mid(a) - mid(b)) / span : 0;
+    if (max == null || gap > max) max = gap;
+  }
+  return max;
+}
+
 function decide(c, fileFlags) {
   const blocked = [];
   if (!c.tasks.length) blocked.push("no_pairs");
@@ -266,6 +286,7 @@ function decide(c, fileFlags) {
   if (fileFlags.mixedModels) blocked.push("mixed_models");
   if (fileFlags.mixedAgents) blocked.push("mixed_agents");
   if (fileFlags.mixedJudges) blocked.push("mixed_judges");
+  if (c.scheduleGap != null && c.scheduleGap > 0.25) blocked.push("not_interleaved");
   if (c.filled || c.missingBase || c.researchFailed) blocked.push("incomplete");
   if (c.unjudged) blocked.push("unjudged");
   const loss = c.correctBase - c.correctArm;
@@ -296,6 +317,7 @@ function compare(rows, arm, base, flags) {
   const baseTotals = s.perRep.map((r) => r.baseTokens).filter((x) => x > 0);
   const baseRepCv = baseTotals.length >= 2 && mean(baseTotals) > 0 ? sampleSd(baseTotals) / mean(baseTotals) : null;
   const logSd = repToken ? repToken.logSd : null;
+  const gap = scheduleGap(rows, arm, base);
   const passes = phases.map((phase) => {
     const ps = summarize(slotsFor(rows, arm, base, phase), { tok: 0, ms: 0, cost: 0, costMissing: false, failed: 0, ok: 0, byRep: new Map() }, { tok: 0, ms: 0, cost: 0, costMissing: false, failed: 0, ok: 0, byRep: new Map() });
     const armRows = rows.filter((r) => r.arm === arm && !isResearch(r) && (r.phase ?? "all") === phase && usable(r));
@@ -310,7 +332,7 @@ function compare(rows, arm, base, flags) {
     };
   });
   const body = {
-    arm, ...s, token, time, cost: costItems, gm, rowGm: rowGm(rows, arm, base), repToken, repTime, baseRepCv, logSd, passes,
+    arm, ...s, token, time, cost: costItems, gm, rowGm: rowGm(rows, arm, base), repToken, repTime, baseRepCv, logSd, scheduleGap: gap, passes,
     needed: {
       at10: logSd == null ? null : neededReps(logSd, 0.9),
       at5: logSd == null ? null : neededReps(logSd, 0.95),
@@ -370,7 +392,7 @@ export function formatCurve(a) {
   lines.push("A win needs 3 or more reps, no incomplete or unjudged pair, no duplicate keys, one agent and model and judge,");
   lines.push("a correctness loss of at most 1 answer per 36, and both CIs entirely below 1 for tokens");
   lines.push("(or both entirely below 1 for time, with both token CIs not above 1).");
-  lines.push("The equal-weight geometric mean is not the win rule. Interleaving is not checked: a drift that hits one arm first can still clear both intervals.");
+  lines.push("The equal-weight geometric mean is not the win rule. When started_at is present, a schedule gap above 0.25 blocks a win.");
   if (a.models?.length || a.agents?.length) lines.push(`runner: ${a.agents?.join(",") || "?"}  model: ${a.models?.join(",") || "?"}`);
   lines.push(`observed cost per rep: ${money(a.cost?.perRep)}${a.cost?.missing ? ` (${a.cost.missing} rows have no cost_usd)` : ""}`);
   if (!a.hasBase) {
@@ -393,7 +415,7 @@ export function formatCurve(a) {
     lines.push(`  cost sum  ${c.cost ? fmt(c.cost.point) : "missing"}  task CI ${c.cost ? fmtCi(c.cost) : "-"}`);
     lines.push(`  correct ${c.correctArm}/${c.judgedN}  loss ${w.loss}  unjudged ${c.unjudged}  filled ${c.filled}  missing_base ${c.missingBase}  failed ${c.failedArm}  research_failed ${c.researchFailed}`);
     lines.push(`  per-rep token ratios: ${c.perRep.map((r) => fmt(r.tokenRatio)).join(" ") || "-"}`);
-    lines.push(`  log-sd ${fmt(c.logSd, 4)}  baseline rep-total cv ${fmt(c.baseRepCv, 4)}`);
+    lines.push(`  log-sd ${fmt(c.logSd, 4)}  baseline rep-total cv ${fmt(c.baseRepCv, 4)}  schedule gap ${fmt(c.scheduleGap, 2)}`);
     const need = (n) => (c.logSd == null ? "-" : n == null ? ">500" : String(n));
     lines.push(`  needed reps to separate a 10% saving at this log-sd: ${need(c.needed.at10)} (protocol minimum 3); a 5% saving: ${need(c.needed.at5)}`);
     if (a.cost?.perRep != null && c.needed.at10) lines.push(`  cost for that many reps of this file: ${money(a.cost.perRep * c.needed.at10)}`);

@@ -1,1 +1,3 @@
 r1 2026-12-12 curve no longer treats a per-row geometric mean as a win: equal totals that read as -21%, a dropped failure that cut the total from 36000 to 24000, and a higher total that read as -46% are all no win. A uniform 20% saving still wins. Not a memory-token result; the DEV protocol was not run.
+r2 2026-12-12 passes, run, and chain rotate which arm starts each task. A 10% queue drift goes from token sum 0.9464 (CI 0.9458..0.9469, win) to 1.0000 (CI 0.9975..1.0025, no win). Not a memory-token result; DEV was not run.
+r3 2026-12-12 a schedule gap above 0.25 blocks a win when started_at is present. A 20% saving with system-then-task times (gap 0.52) is no win; the same saving with rotated times (gap 0.00) still wins. Not a memory-token result; DEV was not run.

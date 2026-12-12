@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { interleavedJobs } from "./order.mjs";
 import { analyzeRuns, bootstrapCI, formatCurve, formatVerdict } from "./stats.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -287,6 +288,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       done({
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
+        started_at: started,
         ok: !!j && !u.is_error, exit: code,
         tokens: u.tokens, total_tokens: u.total_tokens,
         cost_usd: u.cost_usd, turns: u.turns,
@@ -305,8 +307,11 @@ async function cmdRun() {
   const out = args.out;
   const done = new Set(readJsonl(out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
   const jobs = [];
-  // Interleave arms per task so drift (load, cache, rate limits) hits both arms alike.
-  for (let rep = 0; rep < reps; rep++) for (const t of tasks) for (const a of arms) if (!done.has(`${t.id}|${a}|${rep}`)) jobs.push([t, a, rep]);
+  // Rotate which arm goes first on each task. A fixed arm order lets a monotone
+  // API drift land on the later arm; with two arms that bias was about 0.5%.
+  for (const j of interleavedJobs({ units: tasks, arms, reps })) {
+    if (!done.has(`${j.unit.id}|${j.arm}|${j.rep}`)) jobs.push([j.unit, j.arm, j.rep]);
+  }
   const conc = Number(args.concurrency ?? 3);
   let i = 0, n = 0;
   await Promise.all(Array.from({ length: conc }, async () => {
@@ -336,7 +341,8 @@ async function cmdChain() {
   const out = args.out;
   const done = new Set(readJsonl(out).filter((r) => r.ok && r.chain).map((r) => `${r.chain}|${r.arm}|${r.rep}|${r.step}`));
   const jobs = [];
-  for (let rep = 0; rep < reps; rep++) for (const [id, ts] of chains) for (const a of arms) jobs.push([id, ts, a, rep]);
+  const chainUnits = [...chains.entries()].map(([id, ts]) => ({ id, ts }));
+  for (const j of interleavedJobs({ units: chainUnits, arms, reps })) jobs.push([j.unit.id, j.unit.ts, j.arm, j.rep]);
   let i = 0;
   await Promise.all(Array.from({ length: Number(args.concurrency ?? 3) }, async () => {
     while (i < jobs.length) {
@@ -424,30 +430,35 @@ async function cmdPasses() {
   const record = (r, extra) => { appendFileSync(out, JSON.stringify({ ...r, ...extra }) + "\n"); process.stderr.write(`${extra.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`); };
   for (const [fi, fold] of folds.entries()) {
     const jobs = [];
-    for (let rep = 0; rep < reps; rep++) for (const s of systems) for (const t of tasks.filter((t) => t.kind === fold)) {
-      if (done.has(`${t.id}|${s}|${rep}`)) continue;
-      jobs.push(async () => record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s }));
+    for (const j of interleavedJobs({ units: tasks.filter((t) => t.kind === fold), arms: systems, reps })) {
+      if (done.has(`${j.unit.id}|${j.arm}|${j.rep}`)) continue;
+      const t = j.unit, s = j.arm, rep = j.rep;
+      jobs.push(async () => record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s, repo: t.repo_dir }));
     }
     await pool(jobs);
     if (fi === folds.length - 1 || args["no-research"]) continue;
     // Research phase between passes: one session per repo and memory system.
+    // Same rotation, so the research cost is not spent on one system first.
     const rjobs = [];
     const areas = new Map();
     for (const t of tasks) { const k = t.repo_dir; if (!areas.has(k)) areas.set(k, new Set()); areas.get(k).add(t.area.split("/").slice(1).join("/")); }
-    for (let rep = 0; rep < reps; rep++) for (const s of systems.filter((x) => x !== "none")) for (const [repo, as] of areas) {
-      const id = `research-${fi + 1}-${repo.split("/").pop()}`;
-      if (done.has(`${id}|${s}|${rep}`)) continue;
+    const repos = [...areas.keys()];
+    for (const j of interleavedJobs({ units: repos, arms: systems.filter((x) => x !== "none"), reps })) {
+      const id = `research-${fi + 1}-${j.unit.split("/").pop()}`;
+      if (done.has(`${id}|${j.arm}|${j.rep}`)) continue;
+      const as = areas.get(j.unit);
       const prompt = `Study these areas of this repo: ${[...as].join("; ")}. For each area, read the main code and find which files matter, the important names, and how the parts connect. Save what a developer needs for later questions about these areas to your memory. Reply with a short summary.`;
-      rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: repo, prompt }, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s }));
+      const s = j.arm, rep = j.rep;
+      rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: j.unit, prompt }, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s, repo: j.unit }));
     }
     await pool(rjobs);
   }
 }
 
 // ---- curve: learning per pass ------------------------------------------------
-// Per system and pass: mean tokens, time and judged correctness, and the paired
-// ratio to "none" on the same fold. Research sessions are added as overhead, so
-// "total" shows whether the learning paid for itself over the whole run.
+// Whole-run token sum against the baseline, with the intervals from eval/stats.mjs.
+// Research tokens are overhead on that sum. The per-row geometric mean is printed
+// and is not the win rule.
 function cmdCurve() {
   const analysis = analyzeRuns(readJsonl(args.in), { base: args.base ?? "none" });
   process.stdout.write(formatCurve(analysis));
