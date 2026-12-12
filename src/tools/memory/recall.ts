@@ -5,6 +5,7 @@ import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
 import { buildTraceResults, traceInsertStatement } from "../../memory/recall-trace.js";
+import { lexicalCue } from "../../memory/cue.js";
 
 export interface RecallInput {
   cue: string;
@@ -306,10 +307,13 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
 }
 
 function ftsQuery(cue: string): string {
-  return cue
+  // Keywords, identifiers and expanded names. The embedding still uses the
+  // original cue (see lexicalCue).
+  return (lexicalCue(cue) || cue)
     .split(/\s+/)
     .filter(Boolean)
     .map((w) => w.replace(/["']/g, ""))
+    .filter(Boolean)
     .map((w) => `"${w}"`)
     .join(" OR ");
 }
