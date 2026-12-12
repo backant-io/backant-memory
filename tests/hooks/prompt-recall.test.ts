@@ -81,6 +81,14 @@ describe("formatPromptRecall", () => {
     expect(out).toContain("[auto-captured answer (unverified); src: src/a.ts]");
     expect(out).not.toContain("capture:stop");
   });
+  it("shows at most four files of an auto-captured map", () => {
+    // WHY: listing every file the earlier task read made the next task read them all.
+    const out = formatPromptRecall("o/r", [hit({
+      sources: ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "capture:stop"],
+    })], NOW);
+    expect(out).toContain("src: src/a.ts, src/b.ts, src/c.ts, src/d.ts");
+    expect(out).not.toContain("src/e.ts");
+  });
   it("returns empty for no hits and truncates long content", () => {
     expect(formatPromptRecall("o/r", [], NOW)).toBe("");
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
