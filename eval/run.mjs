@@ -17,6 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionStartText, shouldInjectSessionStart } from "./grok-hooks.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -169,6 +170,30 @@ function collectGrokPromptContext(a, task, cwd) {
   return chunks.join("\n\n");
 }
 
+// SessionStart plain stdout is not delivered to the model (only a JSON
+// systemMessage is read, and the hook prints plain text). Run the same commands
+// and prepend the digest on the first step of a chain. One-shot runs do not:
+// headless tasks use per-prompt recall, and the digest would be a fixed cost.
+function collectGrokSessionStart(a, cwd) {
+  const groups = a.hooks?.SessionStart ?? [];
+  const payload = JSON.stringify({
+    hook_event_name: "SessionStart",
+    source: "startup",
+    cwd,
+    session_id: "eval",
+  });
+  const chunks = [];
+  for (const g of groups) for (const h of g.hooks ?? []) {
+    if (h.type && h.type !== "command") continue;
+    const r = spawnSync("bash", ["-lc", h.command], {
+      cwd, env: { ...process.env, ...a.env }, input: payload, encoding: "utf8", timeout: (h.timeout ?? 10) * 1000,
+    });
+    const text = sessionStartText(r.stdout ?? "");
+    if (text) chunks.push(text);
+  }
+  return chunks.join("\n\n");
+}
+
 function parseUsage(j) {
   const u = j?.usage ?? {};
   return {
@@ -238,8 +263,14 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
   let argv, bin, env;
   if (EVAL_AGENT === "grok") {
     const home = writeGrokHome(dir, a);
+    const chunks = [];
+    if (shouldInjectSessionStart(chain)) {
+      const digest = collectGrokSessionStart(a, cwd);
+      if (digest) chunks.push(digest);
+    }
     const injected = collectGrokPromptContext(a, task, cwd);
-    if (injected) prompt = `${injected}\n\n---\n\n${task.prompt}`;
+    if (injected) chunks.push(injected);
+    if (chunks.length) prompt = `${chunks.join("\n\n")}\n\n---\n\n${task.prompt}`;
     argv = [
       "-p", prompt,
       "--output-format", "json",
