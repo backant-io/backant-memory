@@ -18,6 +18,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
+import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -130,7 +131,25 @@ function writeGrokHome(dir, a) {
   const home = join(dir, "grok-home");
   mkdirSync(join(home, "hooks"), { recursive: true });
   // Isolated home: no user plugins/settings. Claude-shaped hooks file Grok loads.
-  writeFileSync(join(home, "hooks", "eval.json"), JSON.stringify({ hooks: a.hooks ?? {} }, null, 2));
+  // Read-only arms deny any shell command outside the read-only list here, so
+  // dontAsk never sees it. A command dontAsk has not approved cancels the run.
+  const hooks = JSON.parse(JSON.stringify(a.hooks ?? {}));
+  if (!a.allowWrite) {
+    const extraPath = join(home, "shell-extra.json");
+    const extra = bashPrefixes([...(a.tools ?? []), ...(a.shellAllow ?? [])]);
+    writeFileSync(extraPath, JSON.stringify(extra));
+    const gate = {
+      matcher: "Bash",
+      hooks: [{
+        type: "command",
+        command: `${NODE} ${join(ROOT, "eval", "readonly-shell-hook.mjs")} ${extraPath}`,
+        timeout: 5,
+        failClosed: true,
+      }],
+    };
+    hooks.PreToolUse = [...(hooks.PreToolUse ?? []), gate];
+  }
+  writeFileSync(join(home, "hooks", "eval.json"), JSON.stringify({ hooks }, null, 2));
   writeFileSync(join(home, "config.toml"), "# eval isolation\n[compat.claude]\nhooks = false\nmcps = false\n[compat.cursor]\nhooks = false\nmcps = false\n");
   const mcpNames = Object.keys(a.mcp ?? {});
   if (mcpNames.length) {
@@ -203,8 +222,10 @@ function parseUsage(j) {
 }
 
 // Tool ids accepted by grok 1.0.106. "Edit" and "GenerateVideo" name nothing.
-// dontAsk denies shell commands that are not on the read-only list; deny rules
-// also block mkdir and touch, which that list still runs.
+// dontAsk cancels the run on a shell command it has not already approved.
+// The read-only hook denies everything else first. These allows cover the
+// commands that hook lets through, including git grep, which the built-in
+// read-only list does not. Deny rules also block mkdir and touch.
 const GROK_READ_TOOLS = "read_file,grep,list_dir,run_terminal_cmd,Read,Grep,Glob,Shell";
 const GROK_CUT_TOOLS = "write,search_replace,web_search,web_fetch,spawn_subagent,image_gen,image_edit,Write,StrReplace,Delete,WebFetch,WebSearch,Agent,Task,GenerateImage";
 
@@ -219,9 +240,10 @@ function grokToolArgs(a) {
   ];
   if (readOnly) {
     for (const rule of ["Bash(mkdir *)", "Bash(mkdir)", "Bash(touch *)", "Bash(touch)", "Bash(tee *)"]) argv.push("--deny", rule);
+    const prefixes = [...SAFE_SHELL_PREFIXES, ...bashPrefixes([...(a.tools ?? []), ...(a.shellAllow ?? [])])];
+    for (const rule of allowRulesFor(prefixes)) argv.push("--allow", rule);
   }
-  // dontAsk denies shell commands that are not on the read-only list. An allow
-  // rule approves one command (the CLI verbs) without opening repo writes.
+  // An allow rule approves one command (the cli arm's verbs) without opening repo writes.
   if (a.shellAllow) for (const rule of a.shellAllow) argv.push("--allow", rule);
   if (Object.keys(a.mcp ?? {}).length) argv.push("--allow", "MCPTool");
   return argv;
