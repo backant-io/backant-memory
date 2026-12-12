@@ -14,7 +14,18 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 
 ## Tracks
 
-Not started (2026-12-12). `XAI_API_KEY` is unset. The eval CLI is installed on the orchestrator (1.0.106) and exits before any hook runs when the key is missing. The environment `memory-hillclimb` has no finished build, so a new machine boots the default image and `install.sh deps` exits without the key. No agent ids yet. Save-and-find canaries and the two DEV tasks are not run.
+Not started (2026-12-12). `XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. No agent ids yet. The environment `memory-hillclimb` has no finished build.
+
+## Save-and-find canaries (empty stores, no model)
+
+| system | result |
+|---|---|
+| auto | A Stop capture that cited `src/widget.ts` was returned by prompt recall in 234ms, fact in `additionalContext`. A `read_file` event with `path` was not recorded until capture accepted that shape. |
+| log | Stop appends the answer to the store file. Session start now prints `{"systemMessage":...}`. Plain `cat` output is dropped. |
+| kg | `create_entities` then `search_nodes` found the fact (newline JSON, protocol 2025-03-26) in its own file. |
+| basic | `bm_write` then `bm_search` with `project` `main` found the fact. `write_note` / `search_notes` / `read_note` are not tools on `basic-memory@1.1.0`. |
+| native | Dropped. No equivalent under this runner. |
+| repo | `git status` was unchanged by the canary. |
 
 ## Current best
 
