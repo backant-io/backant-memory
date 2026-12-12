@@ -10,7 +10,7 @@ describe("capture (learn from doing)", () => {
   it("keeps question, answer and the cited repo files", () => {
     const row = buildCapture("do we retry the SES send?", answer)!;
     expect(row.content).toMatch(/^Q: do we retry the SES send\?\nA: The send retries/);
-    expect(row.sources).toEqual(["src/mail.ts", "machine/setup.sh", "capture:stop"]);
+    expect(row.sources).toEqual(["src/mail.ts", "machine/setup.sh", "capture:n=2", "capture:stop"]);
   });
 
   it("stores nothing for short or file-less answers", () => {
@@ -30,7 +30,7 @@ describe("capture (learn from doing)", () => {
     // WHY: a later question in the same area usually needs the files the earlier
     // task read, not only the ones its answer named.
     const row = buildCapture("q", answer, ["src/queue.ts", "src/mail.ts"])!;
-    expect(row.sources).toEqual(["src/mail.ts", "machine/setup.sh", "src/queue.ts", "capture:stop"]);
+    expect(row.sources).toEqual(["src/mail.ts", "machine/setup.sh", "src/queue.ts", "capture:n=2", "capture:stop"]);
   });
 
   it("records repo-relative paths of Read/Grep/Glob and skips paths outside the repo", () => {

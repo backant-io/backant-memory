@@ -77,9 +77,10 @@ describe("formatPromptRecall", () => {
   });
   it("labels an auto-captured answer as unverified", () => {
     // WHY: a captured row is model output and may quote untrusted text.
-    const out = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:stop"] })], NOW);
+    const out = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:n=1", "capture:stop"] })], NOW);
     expect(out).toContain("[auto-captured answer (unverified); src: src/a.ts]");
     expect(out).not.toContain("capture:stop");
+    expect(out).not.toContain("capture:n");
   });
   it("returns empty for no hits and truncates long content", () => {
     expect(formatPromptRecall("o/r", [], NOW)).toBe("");

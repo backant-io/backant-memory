@@ -2,8 +2,8 @@ import { isHookEntry } from "./is-entry.js";
 import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
-import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
+import { CAPTURE_FILE_CAP, storeCapture, withCaptureMarker } from "./capture-dedupe.js";
 import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -22,7 +22,7 @@ export const SAFE_PATH = /^[\w./-]+$/;
 const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
-const MAX_SOURCES = 8;
+const MAX_SOURCES = CAPTURE_FILE_CAP;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
 
 /**
@@ -90,7 +90,7 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   // "calendar.ts" adds nothing next to "src/calendar.ts".
   const files = all.filter((f) => f.includes("/") || !all.some((g) => g !== f && g.endsWith("/" + f))).slice(0, MAX_SOURCES);
   const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
-  return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
+  return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: withCaptureMarker(files, cited) };
 }
 
 interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
@@ -104,7 +104,7 @@ async function work(input: StopInput): Promise<void> {
   const cwd = input.cwd ?? process.cwd();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
-  await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
+  await storeCapture({ db: ctx.db, embedder, content: row.content, sources: row.sources });
   await ctx.db.close();
 }
 
