@@ -16,7 +16,16 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 
 ## Tracks
 
-`XAI_API_KEY` is set on this environment. The grok CLI (`grok models`) has `grok-4.7`, not `grok-4.7-medium-fast` or `grok-4.7-high`. Effort is `--reasoning-effort` (`low`, `medium`, `high`, `xhigh`). Rows above that used the old ids are not comparable to later rows. Round 1 (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
+`XAI_API_KEY` is set on this environment. The grok CLI (`grok models`) has `grok-4.7`, not `grok-4.7-medium-fast` or `grok-4.7-high`. Effort is `--reasoning-effort` (`low`, `medium`, `high`, `xhigh`). Rows that used the old ids are not comparable to later rows.
+
+Two DEV tasks, one rep, fold A, `none` and `auto`, 2026-12-12, after the key was present. Not a protocol win (two tasks, one rep, no interval). `git status` stayed clean.
+
+| task | arm | ok | tokens | turns | duration_ms | judged |
+|---|---|---|---|---|---|---|
+| flask-1-A | none | no. A `python3` command was denied under `dontAsk` | 34425 | 4 | 6290 | not graded |
+| flask-2-A | none | yes | 48430 | 5 | 9520 | incorrect (0.75) |
+| flask-1-A | auto | yes | 30163 | 4 | 10658 | incorrect (0.75) |
+| flask-2-A | auto | yes | 50631 | 5 | 10445 | correct | Round 1 (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
 
 | track | round 1 | product diff vs main |
 |---|---|---|
