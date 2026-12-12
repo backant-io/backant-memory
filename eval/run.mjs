@@ -24,12 +24,20 @@ const args = parseArgs(process.argv.slice(2));
 const NODE = process.execPath;
 const EVAL_AGENT = String(process.env.EVAL_AGENT ?? args["eval-agent"] ?? "claude").toLowerCase();
 const JUDGE_AGENT = String(process.env.JUDGE_AGENT ?? args["judge-agent"] ?? EVAL_AGENT).toLowerCase();
-// Defaults for the Cursor/Grok hosted catalog. Override with EVAL_MODEL /
-// JUDGE_MODEL when using the XAI_API_KEY route (console.x.ai model ids).
-const DEFAULT_MODEL = EVAL_AGENT === "grok" ? "grok-4.7-medium-fast" : "sonnet";
-const DEFAULT_JUDGE = JUDGE_AGENT === "grok" ? (process.env.JUDGE_MODEL ?? "grok-4.7-high") : (args.judge ?? process.env.JUDGE_MODEL ?? "sonnet");
+// grok CLI model ids (`grok models`). Effort is separate: low, medium, high, xhigh.
+// The answerer defaults to grok-4.7 at medium; the judge to grok-4.7 at high.
+const DEFAULT_MODEL = EVAL_AGENT === "grok" ? "grok-4.7" : "sonnet";
+const DEFAULT_JUDGE = JUDGE_AGENT === "grok" ? "grok-4.7" : (args.judge ?? process.env.JUDGE_MODEL ?? "sonnet");
 const EVAL_MODEL = process.env.EVAL_MODEL ?? args.model ?? DEFAULT_MODEL;
 const JUDGE_MODEL = process.env.JUDGE_MODEL ?? args.judge ?? DEFAULT_JUDGE;
+const GROK_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
+function grokEffort(raw, fallback) {
+  const v = String(raw ?? fallback);
+  if (!GROK_EFFORTS.has(v)) throw new Error(`unknown grok effort ${v}; use low, medium, high, or xhigh`);
+  return v;
+}
+const EVAL_EFFORT = EVAL_AGENT === "grok" ? grokEffort(process.env.EVAL_EFFORT, "medium") : null;
+const JUDGE_EFFORT = JUDGE_AGENT === "grok" ? grokEffort(process.env.JUDGE_EFFORT, "high") : null;
 // Task repos with a relative repo_dir are cloned here by `prepare` (pinned sha).
 const REPOS = resolve(args.repos ?? process.env.EVAL_REPOS ?? join(ROOT, "eval/.repos"));
 const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPOS, task.repo_dir));
@@ -249,6 +257,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       "--output-format", "json",
       "--cwd", cwd,
       "--model", EVAL_MODEL,
+      "--reasoning-effort", EVAL_EFFORT,
       ...grokToolArgs(a),
       ...(a.append ? ["--rules", a.append] : []),
       ...(chain?.resume ? ["--resume", chain.resume] : []),
@@ -287,7 +296,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       try { j = JSON.parse(out); } catch { /* fall through */ }
       const u = parseUsage(j);
       done({
-        task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
+        task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL, effort: EVAL_EFFORT,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
         ok: !!j && !u.is_error, exit: code,
         tokens: u.tokens, total_tokens: u.total_tokens,
@@ -515,7 +524,7 @@ function judgeOne(task, answer) {
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
   const judgeHome = JUDGE_AGENT === "grok" ? mkdtempSync(join(tmpdir(), "memjudge-")) : null;
   const argv = JUDGE_AGENT === "grok"
-    ? ["-p", prompt, "--output-format", "json", "--model", JUDGE_MODEL, "--cwd", judgeHome, "--no-memory", "--disable-web-search", "--permission-mode", "dontAsk", "--disallowed-tools", `${GROK_CUT_TOOLS},${GROK_READ_TOOLS}`]
+    ? ["-p", prompt, "--output-format", "json", "--model", JUDGE_MODEL, "--reasoning-effort", JUDGE_EFFORT, "--cwd", judgeHome, "--no-memory", "--disable-web-search", "--permission-mode", "dontAsk", "--disallowed-tools", `${GROK_CUT_TOOLS},${GROK_READ_TOOLS}`]
     : ["-p", prompt, "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--model", JUDGE_MODEL, "--tools", ""];
   const bin = JUDGE_AGENT === "grok" ? "grok" : "claude";
   const env = JUDGE_AGENT === "grok"
@@ -531,7 +540,7 @@ function judgeOne(task, answer) {
         const text = j.result ?? j.text ?? "";
         const v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
         const hit = v.facts.filter(Boolean).length;
-        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction, judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL });
+        done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction, judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT });
       } catch { done(null); }
     });
   });
