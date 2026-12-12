@@ -39,3 +39,9 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 ## Real use
 
 `python3 eval/sessions.py <start> <mid> <end> [--replay 250000]` compares context size per turn, input tokens per turn and compactions between two date ranges of your own Claude Code transcripts, for example the week before and the week after `backant-memory install --compact-window 250000`. With `--replay W` it replays the first range as if it had compacted at W tokens.
+
+## Public tasks and cloud hill-climbing
+
+`eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
+
+`eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track. The cloud needs `ANTHROPIC_API_KEY` as a runtime secret (set it in the dashboard).

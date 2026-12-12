@@ -11,15 +11,18 @@
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const NODE = process.execPath;
+// Task repos with a relative repo_dir are cloned here by `prepare` (pinned sha).
+const REPOS = resolve(args.repos ?? process.env.EVAL_REPOS ?? join(ROOT, "eval/.repos"));
+const repoCwd = (task) => (isAbsolute(task.repo_dir) ? task.repo_dir : join(REPOS, task.repo_dir));
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -118,7 +121,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
   ];
   const started = Date.now();
   return new Promise((done) => {
-    const p = spawn("claude", argv, { cwd: task.repo_dir, env: { ...process.env, ...a.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn("claude", argv, { cwd: repoCwd(task), env: { ...process.env, ...a.env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     p.stdout.on("data", (c) => (out += c));
     p.stderr.on("data", (c) => (err += c));
@@ -322,6 +325,21 @@ function cmdCurve() {
   console.log(lines.join("\n"));
 }
 
+// ---- prepare: clone task repos at their pinned commits -------------------------
+function cmdPrepare() {
+  const seen = new Map();
+  for (const t of readJsonl(args.tasks)) if (t.repo && !isAbsolute(t.repo_dir)) seen.set(t.repo_dir, t);
+  mkdirSync(REPOS, { recursive: true });
+  for (const [dir, t] of seen) {
+    const dest = join(REPOS, dir);
+    const git = (...a) => execFileSync("git", a, { stdio: ["ignore", "pipe", "inherit"] }).toString().trim();
+    if (!existsSync(dest)) git("clone", "--quiet", "--filter=blob:none", t.repo, dest);
+    git("-C", dest, "fetch", "--quiet", "origin", t.sha);
+    git("-C", dest, "checkout", "--quiet", "--detach", t.sha);
+    process.stderr.write(`${dir} @ ${git("-C", dest, "rev-parse", "HEAD")}\n`);
+  }
+}
+
 // ---- judge --------------------------------------------------------------------
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
@@ -433,6 +451,7 @@ if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
 else if (cmd === "passes") await cmdPasses();
 else if (cmd === "curve") cmdCurve();
+else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
 else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
