@@ -6,6 +6,7 @@ export default defineConfig({
     "src/cli.ts",
     "src/hooks/session-start-recall.ts",
     "src/hooks/prompt-recall.ts",
+    "src/hooks/prompt-recall-cold.ts",
     "src/hooks/session-summary.ts",
     "src/hooks/capture.ts",
     "src/hooks/capture-worker.ts",

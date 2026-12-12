@@ -1,11 +1,9 @@
 import { isHookEntry } from "./is-entry.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { resolvePaths } from "../paths.js";
-import { buildMemoryContext } from "../memory/context.js";
-import { recall, type RecallHit } from "../tools/memory/recall.js";
-import { Embedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolvePaths, type ResolvedPaths } from "../paths.js";
+import type { RecallHit } from "../tools/memory/recall.js";
 
 /**
  * UserPromptSubmit hook: ambient recall. Every prompt is a cue — the hits are
@@ -182,6 +180,19 @@ function readStdin(): Promise<string> {
   });
 }
 
+/** Cold recall lives in its own bundle. A literal import() would be inlined, and this process would load the database driver on the warm path too. */
+async function recallCold(paths: ResolvedPaths, cwd: string, cue: string): Promise<{ hits: RecallHit[]; repo: string }> {
+  const href = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "prompt-recall-cold.js")).href;
+  const mod = await import(href) as {
+    coldRecall: (opts: {
+      cwd: string; cue: string; k: number; home: string; embeddingModel: string; ollamaUrl: string;
+    }) => Promise<{ hits: RecallHit[]; repo: string }>;
+  };
+  return mod.coldRecall({
+    cwd, cue, k: K, home: paths.home, embeddingModel: paths.embeddingModel, ollamaUrl: paths.ollamaUrl,
+  });
+}
+
 function emit(context: string): void {
   if (!context) return;
   process.stdout.write(JSON.stringify({
@@ -219,11 +230,9 @@ if (isHookEntry("prompt-recall")) {
       } catch { /* daemon down or slow → cold path */ }
 
       if (hits === null) {
-        const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
-        const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
-        const embedder = new Embedder({ client, model: paths.embeddingModel });
-        hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
-        repo = ctx.db.repo || cwd;
+        const cold = await recallCold(paths, cwd, cue);
+        hits = cold.hits;
+        repo = cold.repo;
       }
 
       const fresh = filterAlreadyInjected(paths.dbDir, sessionId, hits);

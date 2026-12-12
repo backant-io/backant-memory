@@ -1,0 +1,25 @@
+# r2 sample 1 (after prompt-recall-cold split), n=30, mock embed, port 9 cold
+node-noop	{"n":30,"min":18.4,"p50":20.7,"p95":24.3,"max":25.3,"mean":21}
+capture-posttool-read	{"n":30,"min":25.8,"p50":28.2,"p95":30.5,"max":38.6,"mean":28.6}
+prompt-recall-cold-empty	{"n":30,"min":132.3,"p50":138.4,"p95":168.8,"max":169.9,"mean":140.7,"outBytes":0}
+seed-worker	{"ms":163}
+prompt-recall-cold-seeded-samecue	{"n":30,"min":90,"p50":92.6,"p95":101.4,"max":134.7,"mean":95,"outBytes":0}
+prompt-recall-cold-seeded-newcue	{"n":30,"min":132.8,"p50":135.8,"p95":143.9,"max":145.8,"mean":137.1,"outBytes":977}
+capture-stop-spawn-only	{"n":30,"min":27.9,"p50":55.1,"p95":83.4,"max":84.5,"mean":55.8}
+prompt-recall-warm-newcue	{"n":30,"min":62.7,"p50":65.5,"p95":71.9,"max":92.8,"mean":66.7}
+prompt-recall-warm-samecue	{"n":30,"min":58.9,"p50":62.2,"p95":66.8,"max":70.6,"mean":62.9}
+
+# r2 sample 2 (repeat)
+node-noop	{"n":30,"min":16.9,"p50":19.1,"p95":24,"max":24.4,"mean":19.6}
+capture-posttool-read	{"n":30,"min":25.3,"p50":27,"p95":29.6,"max":29.6,"mean":27.2}
+prompt-recall-cold-empty	{"n":30,"min":129.2,"p50":131.9,"p95":140.8,"max":141.5,"mean":133.3,"outBytes":0}
+seed-worker	{"ms":157.3}
+prompt-recall-cold-seeded-samecue	{"n":30,"min":85.8,"p50":88.7,"p95":93.6,"max":129.2,"mean":90.2,"outBytes":0}
+prompt-recall-cold-seeded-newcue	{"n":30,"min":128.8,"p50":130.5,"p95":133.2,"max":148.6,"mean":131.4,"outBytes":977}
+capture-stop-spawn-only	{"n":30,"min":28.1,"p50":48.4,"p95":71.3,"max":88.1,"mean":51.8}
+prompt-recall-warm-newcue	{"n":30,"min":59.9,"p50":62.2,"p95":66.6,"max":92,"mean":63.8}
+prompt-recall-warm-samecue	{"n":30,"min":56.4,"p50":58.4,"p95":61.7,"max":62,"mean":59}
+
+# passes
+# exit 4: EVAL_AGENT=grok needs XAI_API_KEY (or a local grok login); refusing to run
+# XAI_API_KEY still unset. no jsonl.
