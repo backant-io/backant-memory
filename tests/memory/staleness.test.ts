@@ -25,12 +25,13 @@ describe("cited line anchors", () => {
     ]);
   });
 
-  it("keeps at most 8 span anchors so a row cannot list the whole file", () => {
-    const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`);
+  it("anchors every cited line up to the parser cap", () => {
+    // WHY: a cap of 8 hid line changes that sat past the eighth citation.
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`);
     const text = lines.join("\n") + "\n";
     const answer = lines.map((_, i) => `src/a.ts:${i + 1}`).join(" ");
     const anchors = anchorSources(answer, new Map([["src/a.ts", text]]), ["src/a.ts"]);
-    expect(anchors.filter((a) => a.startsWith("span:")).length).toBe(8);
+    expect(anchors.filter((a) => a.startsWith("span:")).length).toBe(32);
     expect(anchors.filter((a) => a.startsWith("blob:")).length).toBe(1);
   });
 

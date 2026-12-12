@@ -15,7 +15,8 @@ export const SAFE_PATH = /^[\w./-]+$/;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-(\d+))?)?/g;
 
 const MAX_SPAN_LINES = 40;
-const MAX_SPANS = 8;
+/** Every citation the parser keeps. A cap of 8 dropped real line changes on DEV. */
+export const MAX_SPAN_ANCHORS = 32;
 const MAX_FILE_CHARS = 1_500_000;
 const HASH_LEN = 16;
 
@@ -141,7 +142,7 @@ export function anchorSources(answer: string, files: ReadonlyMap<string, string>
     const src = formatSpanSource(c.path, c.start, c.end, hash);
     if (!out.includes(src)) out.push(src);
     spans++;
-    if (spans >= MAX_SPANS) break;
+    if (spans >= MAX_SPAN_ANCHORS) break;
   }
   for (const p of paths) {
     if (p === "capture:stop" || !SAFE_PATH.test(p)) continue;

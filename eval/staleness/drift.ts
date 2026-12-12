@@ -12,7 +12,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileHash, lineHash, staleLabels } from "../../src/memory/staleness.ts";
+import { MAX_SPAN_ANCHORS, fileHash, lineHash, staleLabels } from "../../src/memory/staleness.ts";
 
 const REPOS: Record<string, { dir: string; sha: string }> = {
   flask: { dir: "/tmp/staleness-repos/flask", sha: "49943b5a94413a530761350f04e896f76e8d620e" },
@@ -91,8 +91,8 @@ function flags(sources: string[], files: Map<string, string | null>, mode: "span
   return staleLabels(sources, files, mode).length > 0;
 }
 
-/** Capture keeps at most 8 span anchors (anchorSources). Blob anchors stay. */
-function capSpans(sources: string[], n = 8): string[] {
+/** Blob anchors stay. Span anchors follow the capture cap. */
+function capSpans(sources: string[], n: number): string[] {
   let kept = 0;
   const out: string[] = [];
   for (const s of sources) {
@@ -206,6 +206,7 @@ function compare(filesFor: (h: Hit) => Map<string, string | null> | null): { fil
 
 const history: Record<string, ReturnType<typeof rate>> = {};
 const historyCap8: Record<string, ReturnType<typeof rate>> = {};
+const historyProduct: Record<string, ReturnType<typeof rate>> = {};
 for (const n of DISTANCES) {
   const filesFor = (h: Hit) => {
     const repo = REPOS[h.repo]!;
@@ -214,13 +215,14 @@ for (const n of DISTANCES) {
     return filesAt(repo.dir, rev, h.paths);
   };
   history[`pin~${n}`] = rate(compare(filesFor));
-  const capped = hits.flatMap((h) => {
+  const atCap = (nCap: number) => hits.flatMap((h) => {
     const files = filesFor(h);
     if (!files) return [];
-    const sources = capSpans(h.sources);
+    const sources = capSpans(h.sources, nCap);
     return [{ file: flags(sources, files, "file"), span: flags(sources, files, "span") }];
   });
-  historyCap8[`pin~${n}`] = rate(capped);
+  historyCap8[`pin~${n}`] = rate(atCap(8));
+  historyProduct[`pin~${n}`] = rate(atCap(MAX_SPAN_ANCHORS));
 }
 
 function synth(edit: "unrelated" | "shift" | "cited") {
@@ -259,14 +261,14 @@ const synthetic = {
   cited_line: rate(synth("cited")),
 };
 
-// Product stores at most 8 span anchors. Edit only lines past that cap.
+// Edit only lines past the shipped cap. Round 1's cap was 8.
 let capMiss = 0;
 let capTasks = 0;
 for (const h of hits) {
   const spanSrc = h.sources.filter((s) => s.startsWith("span:"));
-  if (spanSrc.length <= 8) continue;
+  if (spanSrc.length <= MAX_SPAN_ANCHORS) continue;
   capTasks++;
-  const dropped = spanSrc.slice(8);
+  const dropped = spanSrc.slice(MAX_SPAN_ANCHORS);
   const citedByPath = new Map<string, Set<number>>();
   for (const s of dropped) {
     const m = /^span:([\w./-]+):(\d+)-\d+:/.exec(s);
@@ -282,7 +284,7 @@ for (const h of hits) {
     files.set(p, text == null || !cited ? text : citedEdited(text, cited));
   }
   const full = staleLabels(spanSrc, files, "span").length > 0;
-  const capped = staleLabels(spanSrc.slice(0, 8), files, "span").length > 0;
+  const capped = staleLabels(spanSrc.slice(0, MAX_SPAN_ANCHORS), files, "span").length > 0;
   if (full && !capped) capMiss++;
 }
 
@@ -291,10 +293,13 @@ const report = {
   anchored_lines: anchoredLines,
   duplicate_line_texts: dupLines,
   duplicate_line_rate: anchoredLines ? dupLines / anchoredLines : null,
-  tasks_over_8_spans: capTasks,
+  span_anchor_cap: MAX_SPAN_ANCHORS,
+  tasks_over_8: hits.filter((h) => h.sources.filter((s) => s.startsWith("span:")).length > 8).length,
+  tasks_over_cap: capTasks,
   cap_would_miss_task_when_only_later_lines_change: capMiss,
   history,
   history_cap8: historyCap8,
+  history_product_cap: historyProduct,
   synthetic,
   per_task_history_pin_40: hits.map((h) => {
     const repo = REPOS[h.repo]!;
