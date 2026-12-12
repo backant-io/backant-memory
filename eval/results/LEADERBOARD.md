@@ -14,7 +14,7 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 
 ## Tracks
 
-Not started (2026-12-12). `XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. No agent ids yet. The environment `memory-hillclimb` has no finished build.
+`XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. This orchestrator has no agent ids. `token-overhead` published round 1 (`2e84af4`, merged as #25) with no task numbers: the passes run never started. The environment `memory-hillclimb` has no finished build.
 
 ## Save-and-find canaries (empty stores, no model)
 
@@ -41,3 +41,4 @@ Not yet measured on the public DEV set with the grok runner.
 - Dedupe captures of the same area.
 - Line-level staleness instead of file-level.
 - Confirm Grok hook injection path (harness prepend vs native additionalContext if Grok gains it).
+- token-overhead: on `auto`, empty-store recall injects 0 tokens; the recall footer (~37 tokens) names tools the arm does not have. Measure a baseline before cutting it.
