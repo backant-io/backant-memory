@@ -10,11 +10,11 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | EVAL_MODEL | grok-4.7-medium-fast |
 | JUDGE_AGENT | grok |
 | JUDGE_MODEL | grok-4.7-high |
-| Notes | Grok discards `UserPromptSubmit` `additionalContext`; the harness runs the arm's recall hooks and prepends their context to the prompt so injection is still measured. `native` is skipped under EVAL_AGENT=grok (Claude Code auto-memory). Stop/PostToolUse hooks still run inside `grok -p`. |
+| Notes | Grok discards `UserPromptSubmit` `additionalContext`; the harness runs the arm's recall hooks and prepends their context to the prompt so injection is still measured. `native` is skipped under EVAL_AGENT=grok (Claude Code auto-memory). Stop/PostToolUse hooks are loaded from the arm's `GROK_HOME` (`grok inspect`, CLI 1.0.106) and run inside `grok -p` only after sign-in. A `{"type":"error"}` result is a failed run. Read-only arms use `dontAsk` and disallow write, search_replace, and image tools (`Edit` and `GenerateVideo` name no tool). |
 
 ## Tracks
 
-Not started (2026-12-12). `XAI_API_KEY` is unset on this environment and the eval CLI is not installed. The environment `memory-hillclimb` has no finished build, so this machine booted the default image and `install.sh deps` would exit. No agent ids yet.
+Not started (2026-12-12). `XAI_API_KEY` is unset. The eval CLI is installed on the orchestrator (1.0.106) and exits before any hook runs when the key is missing. The environment `memory-hillclimb` has no finished build, so a new machine boots the default image and `install.sh deps` exits without the key. No agent ids yet. Save-and-find canaries and the two DEV tasks are not run.
 
 ## Current best
 

@@ -186,9 +186,33 @@ function parseUsage(j) {
     turns: j?.num_turns ?? j?.numTurns ?? null,
     cost_usd: j?.total_cost_usd ?? j?.totalCostUsd ?? null,
     session_id: j?.session_id ?? j?.sessionId ?? null,
-    result: j?.result ?? j?.text ?? null,
-    is_error: !!(j?.is_error ?? j?.isError),
+    // A signed-out or rejected run is {"type":"error"} with no is_error field.
+    // Counting that as success would record an empty answer as a measured run.
+    result: j?.type === "error" ? null : (j?.result ?? j?.text ?? null),
+    is_error: !j || j.type === "error" || j.subtype === "error" || !!(j.is_error ?? j.isError),
   };
+}
+
+// Tool ids accepted by grok 1.0.106. "Edit" and "GenerateVideo" name nothing.
+// dontAsk denies shell commands that are not on the read-only list; deny rules
+// also block mkdir and touch, which that list still runs.
+const GROK_READ_TOOLS = "read_file,grep,list_dir,run_terminal_cmd,Read,Grep,Glob,Shell";
+const GROK_CUT_TOOLS = "write,search_replace,web_search,web_fetch,spawn_subagent,image_gen,image_edit,Write,StrReplace,Delete,WebFetch,WebSearch,Agent,Task,GenerateImage";
+
+function grokToolArgs(a) {
+  const readOnly = !a.allowWrite;
+  const argv = [
+    "--no-memory",
+    "--disable-web-search",
+    "--permission-mode", readOnly ? "dontAsk" : "bypassPermissions",
+    "--tools", readOnly ? GROK_READ_TOOLS : `${GROK_READ_TOOLS},write,search_replace,Write,StrReplace`,
+    "--disallowed-tools", readOnly ? GROK_CUT_TOOLS : "web_search,web_fetch,spawn_subagent,WebFetch,WebSearch,Agent,Task,GenerateImage",
+  ];
+  if (readOnly) {
+    for (const rule of ["Bash(mkdir *)", "Bash(mkdir)", "Bash(touch *)", "Bash(touch)", "Bash(tee *)"]) argv.push("--deny", rule);
+  }
+  if (Object.keys(a.mcp ?? {}).length) argv.push("--allow", "MCPTool");
+  return argv;
 }
 
 async function runOne(task, armName, rep, chain = null, armObj = null) {
@@ -221,11 +245,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       "--output-format", "json",
       "--cwd", cwd,
       "--model", EVAL_MODEL,
-      "--no-memory",
-      "--disable-web-search",
-      "--always-approve",
-      "--tools", "Read,Grep,Glob,Shell",
-      "--disallowed-tools", a.allowWrite ? "WebFetch,WebSearch,Agent,Task,GenerateImage,GenerateVideo" : "Write,Edit,StrReplace,Delete,WebFetch,WebSearch,Agent,Task,GenerateImage,GenerateVideo",
+      ...grokToolArgs(a),
       ...(a.append ? ["--rules", a.append] : []),
       ...(chain?.resume ? ["--resume", chain.resume] : []),
     ];
@@ -270,7 +290,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
         cost_usd: u.cost_usd, turns: u.turns,
         duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
         denials: (j?.permission_denials ?? []).length,
-        result: u.result, stderr: j ? undefined : err.slice(-2000),
+        result: u.result, stderr: u.is_error ? String(j?.message ?? j?.error ?? err).slice(-2000) : undefined,
       });
     });
   });
@@ -476,15 +496,16 @@ function cmdPrepare() {
 // Blind: the judge sees the question, the gold facts and one answer, never the arm.
 function judgeOne(task, answer) {
   const prompt = `You grade an answer against required facts. Question:\n${task.prompt}\n\nRequired facts:\n${task.facts.map((f, i) => `${i + 1}. ${f}`).join("\n")}\n\nReference answer: ${task.gold}\n\nAnswer to grade:\n<<<\n${answer ?? "(no answer)"}\n>>>\n\nFor each required fact, decide if the answer states it (same meaning is enough; extra detail is fine). An answer that contradicts a fact does not state it. Reply with JSON only: {"facts":[true|false,...],"contradiction":true|false}`;
+  const judgeHome = JUDGE_AGENT === "grok" ? mkdtempSync(join(tmpdir(), "memjudge-")) : null;
   const argv = JUDGE_AGENT === "grok"
-    ? ["-p", prompt, "--output-format", "json", "--model", JUDGE_MODEL, "--no-memory", "--disable-web-search", "--tools", "", "--always-approve"]
+    ? ["-p", prompt, "--output-format", "json", "--model", JUDGE_MODEL, "--cwd", judgeHome, "--no-memory", "--disable-web-search", "--permission-mode", "dontAsk", "--disallowed-tools", `${GROK_CUT_TOOLS},${GROK_READ_TOOLS}`]
     : ["-p", prompt, "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--model", JUDGE_MODEL, "--tools", ""];
   const bin = JUDGE_AGENT === "grok" ? "grok" : "claude";
   const env = JUDGE_AGENT === "grok"
-    ? { ...process.env, GROK_HOME: mkdtempSync(join(tmpdir(), "memjudge-")) }
+    ? { ...process.env, GROK_HOME: judgeHome }
     : process.env;
   return new Promise((done) => {
-    const p = spawn(bin, argv, { stdio: ["ignore", "pipe", "pipe"], env });
+    const p = spawn(bin, argv, { cwd: judgeHome ?? undefined, stdio: ["ignore", "pipe", "pipe"], env });
     let out = "";
     p.stdout.on("data", (c) => (out += c));
     p.on("close", () => {
