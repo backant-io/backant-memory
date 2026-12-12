@@ -57,8 +57,9 @@ const readsPath = (dir: string, sessionId: string) => join(dir, ".prompt-recall"
 /** Repo-relative path a Read/Grep/Glob call touched, or null. */
 export function touchedPath(cwd: string, tool: string, input: Record<string, unknown>): string | null {
   // Only files read: a Grep/Glob path is a folder or pattern, not a place to go back to.
-  if (tool !== "Read") return null;
-  const raw = input.file_path as string | undefined;
+  // Claude reports Read/file_path. The headless runner reports read_file/path.
+  if (tool !== "Read" && tool !== "read_file") return null;
+  const raw = (input.file_path ?? input.path) as string | undefined;
   if (!raw || typeof raw !== "string") return null;
   const rel = normalize(isAbsolute(raw) ? relative(cwd, raw) : raw);
   // A file name is untrusted text that recall shows later: plain path characters only.

@@ -35,6 +35,7 @@ describe("capture (learn from doing)", () => {
 
   it("records repo-relative paths of Read/Grep/Glob and skips paths outside the repo", () => {
     expect(touchedPath("/r", "Read", { file_path: "/r/src/a.ts" })).toBe("src/a.ts");
+    expect(touchedPath("/r", "read_file", { path: "/r/src/a.ts" })).toBe("src/a.ts");
     expect(touchedPath("/r", "Grep", { path: "src" })).toBeNull();
     expect(buildCapture("q", answer.replace("src/mail.ts:127", "mail.ts:127"), ["src/mail.ts"])!.sources).not.toContain("mail.ts");
     expect(touchedPath("/r", "Read", { file_path: "/etc/passwd" })).toBeNull();
