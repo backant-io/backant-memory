@@ -87,6 +87,8 @@ describe("http daemon", () => {
     expect(j.hits[0].content).toBe("use pnpm not npm here");
     expect(typeof j.hits[0].last_reinforced).toBe("string");
     expect(typeof j.hits[0].created).toBe("string");
+    // The warm path is what the prompt hook gates on, so cosine has to survive the wire.
+    expect(typeof j.hits[0].breakdown?.cos).toBe("number");
   });
 
   it("serves MCP initialize with token", async () => {

@@ -9,6 +9,7 @@ import {
   formatPromptRecall,
   filterAlreadyInjected,
   rememberInjected,
+  gateRelevantHits,
 } from "../../src/hooks/prompt-recall.js";
 import type { RecallHit } from "../../src/tools/memory/recall.js";
 
@@ -86,6 +87,49 @@ describe("formatPromptRecall", () => {
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
     expect(out.length).toBeLessThan(1400);
     expect(out).toContain("…");
+  });
+});
+
+function withCosine(id: string, cosine: number): RecallHit {
+  return hit({ id, breakdown: { bm25: 0, cos: cosine * 0.4, weight: 0.1, recency: 0.05, verdict: 0 } });
+}
+
+describe("gateRelevantHits", () => {
+  // WHY: the fused score normalizes bm25, so a cross-area row that shares one
+  // word outranks the same-area row. Cosine margin is the signal that says the
+  // store has nothing distinctive for this cue, and the hook must inject nothing.
+  // Floor is 0.40: a different question in the same area embeds near 0.44.
+  it("keeps only the top hit when cosine clears the floor and beats the next by 0.04", () => {
+    const out = gateRelevantHits([withCosine("weak", 0.30), withCosine("strong", 0.60)]);
+    expect(out.map((h) => h.id)).toEqual(["strong"]);
+  });
+  it("keeps a same-area hit at 0.44 when the next row is far below", () => {
+    // A different question in the same area embedded at 0.44 against the capture.
+    const out = gateRelevantHits([withCosine("other", 0.22), withCosine("area", 0.44)]);
+    expect(out.map((h) => h.id)).toEqual(["area"]);
+  });
+  it("injects nothing when the top two cosines are within 0.04", () => {
+    expect(gateRelevantHits([withCosine("a", 0.60), withCosine("b", 0.57)])).toEqual([]);
+  });
+  it("injects nothing when the best cosine is below 0.40, even with a wide gap", () => {
+    expect(gateRelevantHits([withCosine("a", 0.39), withCosine("b", 0.10)])).toEqual([]);
+  });
+  it("keeps a single hit that clears the floor (margin against no rival)", () => {
+    expect(gateRelevantHits([withCosine("only", 0.50)]).map((h) => h.id)).toEqual(["only"]);
+  });
+  it("drops a single weak hit", () => {
+    expect(gateRelevantHits([withCosine("only", 0.39)])).toEqual([]);
+  });
+  it("keeps a tie at the top and still requires a gap over the rest", () => {
+    const out = gateRelevantHits([withCosine("b", 0.595), withCosine("a", 0.60), withCosine("c", 0.40)]);
+    expect(out.map((h) => h.id).sort()).toEqual(["a", "b"]);
+  });
+  it("leaves hits unchanged when any row has no breakdown", () => {
+    const rows = [hit({ id: "old" }), withCosine("new", 0.9)];
+    expect(gateRelevantHits(rows)).toBe(rows);
+  });
+  it("returns empty for no hits", () => {
+    expect(gateRelevantHits([])).toEqual([]);
   });
 });
 

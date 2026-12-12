@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { openMemoryDb } from "../../../src/memory/libsql-db.js";
 import { writeStm } from "../../../src/tools/memory/write-stm.js";
 import { writeLtm } from "../../../src/tools/memory/write-ltm.js";
-import { recall, combineScores, type MemoryRowForScore } from "../../../src/tools/memory/recall.js";
+import { recall, combineScores, cosineSimilarity, type MemoryRowForScore } from "../../../src/tools/memory/recall.js";
 import { Embedder } from "../../../src/ollama/embeddings.js";
 import { OllamaClient } from "../../../src/ollama/client.js";
 
@@ -209,6 +209,22 @@ describe("recall", () => {
     // hit IDs, in the same order — not a copy-paste coincidence of two fusions.
     expect(tracedIds).toEqual(r.map((h: any) => h.id));
     expect(r.length).toBe(2);
+  });
+
+  it("keeps the fusion breakdown off the default hit and returns it, from cache, when asked", async () => {
+    // WHY: the prompt hook gates on cosine. The MCP tool must not grow by the
+    // breakdown, and a cache hit has to still be able to serve either shape.
+    const { db, embedder } = await setupDeterministic({
+      "alpha": new Float32Array([1, 0, 0, 0]),
+      "query": new Float32Array([1, 0, 0, 0]),
+    });
+    await writeStm({ db, embedder, input: { type: "observation", content: "alpha", sources: [] } });
+    const plain = await recall({ db, embedder, input: { cue: "query", k: 2 } });
+    expect(plain[0].breakdown).toBeUndefined();
+    const full = await recall({ db, embedder, includeBreakdown: true, input: { cue: "query", k: 2 } });
+    expect(full[0].id).toBe(plain[0].id);
+    expect(cosineSimilarity(full[0].breakdown)).toBeCloseTo(1, 5);
+    expect(cosineSimilarity(undefined)).toBeNull();
   });
 
   it("trace write failure does not fail the recall", async () => {

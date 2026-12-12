@@ -29,6 +29,10 @@ export interface RecallDeps {
    *  diagnostics like `backant memory why --query`, where a cache hit would
    *  short-circuit before recomputing the full ranking and writing a trace. */
   bypassCache?: boolean;
+  /** Include the fusion breakdown on each hit. The prompt hook needs the cosine
+   *  term to decide when to inject nothing. The MCP tool leaves this off so the
+   *  model is not shown the weights. */
+  includeBreakdown?: boolean;
   input: RecallInput;
   now?: () => Date;
 }
@@ -47,6 +51,15 @@ export interface RecallHit {
   created?: string;
   last_reinforced?: string;
   edges?: unknown[];
+  /** Present when recall was asked for `includeBreakdown`. Weighted fusion terms. */
+  breakdown?: ScoreBreakdown;
+}
+
+/** Raw cosine similarity (1 - cosine distance) from the weighted fusion term.
+ *  Null when the hit was returned without a breakdown. */
+export function cosineSimilarity(breakdown: { cos: number } | undefined | null): number | null {
+  if (!breakdown || typeof breakdown.cos !== "number" || !Number.isFinite(breakdown.cos)) return null;
+  return breakdown.cos / W_COS;
 }
 
 export interface MemoryRowForScore {
@@ -181,7 +194,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   if (!deps.bypassCache) {
     const cached = await readCache(deps.db, key);
     if (cached && cached.memory_seq_at_recall === currentSeq) {
-      return (cached.result as RecallHit[]).slice(0, k);
+      return presentHits((cached.result as RecallHit[]).slice(0, k), deps.includeBreakdown);
     }
   }
 
@@ -248,6 +261,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   const ranked = combineScoresWithBreakdown({
     ftsRows, vecRows, memoryRows, weights, nowMs, recencyDecayMs, k,
   });
+  // Cache the breakdown so a later caller can ask for it without recomputing.
+  // Callers that render hits to the model (includeBreakdown unset) get it stripped.
   const top: RecallHit[] = ranked.slice(0, k).map((h) => ({
     id: h.id,
     content: h.content,
@@ -258,6 +273,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     tier: h.tier,
     created: h.created,
     last_reinforced: h.last_reinforced,
+    breakdown: h.breakdown,
   }));
 
   await writeCache(deps.db, key, top, currentSeq);
@@ -302,7 +318,16 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     }
   }
 
-  return top;
+  return presentHits(top, deps.includeBreakdown);
+}
+
+function presentHits(hits: RecallHit[], includeBreakdown: boolean | undefined): RecallHit[] {
+  if (includeBreakdown) return hits;
+  return hits.map((h) => {
+    if (!h.breakdown) return h;
+    const { breakdown: _breakdown, ...rest } = h;
+    return rest;
+  });
 }
 
 function ftsQuery(cue: string): string {
