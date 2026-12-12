@@ -31,8 +31,12 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | procedures | not measured | unmeasured Steps line behind a flag; not merged |
 | recall-ranking | retrieval probe only (gold stand-ins, not tokens) | none |
 | session-start | chain did not run | unmeasured SessionStart prepend on chain step 0; not merged |
+| capture-dedupe | not measured (exit 4) | unmeasured in-place update when cited-file Jaccard ≥ 0.5; not merged |
+| compaction | not measured | unmeasured refill after a small compact window; not merged |
+| query-formulation | not measured. Proxy only: lexical FTS first hit 19/24 vs 16/24 on pass 2, one loss (ripgrep-2-C) | unmeasured `lexicalCue`; not merged |
+| relevance-gate | not measured. Offline: cosine ≥ 0.40 and margin ≥ 0.04 injected a cross-area row on 0 of 24 gold cues | unmeasured gate; not merged |
 
-The other 16 tracks have no branch yet.
+Twelve tracks have no branch yet.
 
 ## Save-and-find canaries (empty stores, no model)
 
@@ -70,3 +74,7 @@ Not yet measured on the public DEV set with the grok runner.
 - hook-latency: warm recall still loads the database driver before the daemon. Do not load it until the daemon misses.
 - session-start: on a chain, the digest is a prefix every later step re-reads; measure `hooks` vs `phook` before dropping cue rows.
 - precompact-capture: at PreCompact, store the open question, the conclusion so far, and at most four files already read.
+- capture-dedupe: replace a capture when cited-file Jaccard is at least 0.5, and keep one current row.
+- query-formulation: build the FTS query from identifiers and content words. Proxy first hit 19/24 vs 16/24, with a loss on ripgrep-2-C.
+- relevance-gate: inject nothing unless cosine is at least 0.40 and the margin is at least 0.04. On gold cues that injected no cross-area row.
+- compaction: after an early compact, refill from the files already read in the session.
