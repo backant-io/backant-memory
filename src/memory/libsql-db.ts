@@ -47,7 +47,12 @@ export interface OpenOpts {
  */
 export function isBusyError(err: unknown): boolean {
   const e = err as { code?: unknown; message?: unknown } | null;
-  return /SQLITE_BUSY|database is locked|statements in progress/i.test(`${e?.code} ${e?.message ?? err}`);
+  // SQLITE_LOCKED ("database table is locked") is the same connection holding
+  // an unfinalized read statement. @libsql/client does not finalize prepared
+  // statements until GC, so the next write fails until reconnect drops them.
+  return /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked|statements in progress/i.test(
+    `${e?.code} ${e?.message ?? err}`
+  );
 }
 
 const BACKOFF_MS = [50, 100, 200, 400, 800];

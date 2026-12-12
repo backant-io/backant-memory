@@ -1,0 +1,118 @@
+{
+  "rows": 100000,
+  "fts_rows": 100000,
+  "dim": 1024,
+  "bytes": 580329472,
+  "bytes_per_row": 5803,
+  "seed_ms": 50563,
+  "deadline_ms": 2500,
+  "vec": {
+    "n": 12,
+    "min": 246.8498299999992,
+    "p50": 249.1771379999991,
+    "p95": 402.23270200000115,
+    "max": 402.23270200000115,
+    "mean": 263.5,
+    "rows": 50,
+    "top": "stm_scale_41999"
+  },
+  "fts_stopword_cue": {
+    "n": 12,
+    "min": 200.1518400000059,
+    "p50": 200.52749799999583,
+    "p95": 203.83824299999833,
+    "max": 203.83824299999833,
+    "mean": 201.1,
+    "rows": 50,
+    "top": "stm_scale_0"
+  },
+  "fts_rare_cue": {
+    "n": 8,
+    "min": 0.05790799999522278,
+    "p50": 0.06361999999353429,
+    "p95": 0.2982800000027055,
+    "max": 0.2982800000027055,
+    "mean": 0.1,
+    "rows": 1,
+    "top": "stm_scale_0"
+  },
+  "fts_filtered_cue": {
+    "n": 12,
+    "min": 102.63788799999747,
+    "p50": 103.11787799999729,
+    "p95": 103.869620999998,
+    "max": 103.869620999998,
+    "mean": 103.3,
+    "rows": 50,
+    "top": "stm_scale_0"
+  },
+  "fts_filtered_query": "\"where\" OR \"session\" OR \"start\" OR \"recall\" OR \"hook\" OR \"deadline\" OR \"registered\" OR \"src/hooks/prompt-recall.ts\" OR \"zebracue\"",
+  "fts_overlap_top50": [
+    {
+      "cue": "where is the session start recall hook deadline registered in src/hooks/prompt-recall.ts zebracue",
+      "unfiltered": 50,
+      "filtered": 50,
+      "shared_top": 50,
+      "same_top": true,
+      "top_unfiltered": "stm_scale_0",
+      "top_filtered": "stm_scale_0"
+    },
+    {
+      "cue": "how do I fix token123 in src/area3/file2.ts",
+      "unfiltered": 50,
+      "filtered": 50,
+      "shared_top": 50,
+      "same_top": true,
+      "top_unfiltered": "stm_scale_123",
+      "top_filtered": "stm_scale_123"
+    },
+    {
+      "cue": "the session prompt for fn7 src/area7/file3.ts",
+      "unfiltered": 50,
+      "filtered": 50,
+      "shared_top": 50,
+      "same_top": true,
+      "top_unfiltered": "stm_scale_207",
+      "top_filtered": "stm_scale_207"
+    },
+    {
+      "cue": "where is the zebracue answer",
+      "unfiltered": 50,
+      "filtered": 50,
+      "shared_top": 50,
+      "same_top": true,
+      "top_unfiltered": "stm_scale_0",
+      "top_filtered": "stm_scale_0"
+    }
+  ],
+  "recall_bypass_cache": {
+    "n": 12,
+    "min": 457.13682600000175,
+    "p50": 460.1367470000041,
+    "p95": 471.724675999998,
+    "max": 471.724675999998,
+    "mean": 462,
+    "rows": 4,
+    "top": "stm_scale_41999",
+    "planted_in_top4": true
+  },
+  "open_ms": {
+    "n": 3,
+    "min": 3.8958569999958854,
+    "p50": 4.99237500000163,
+    "p95": 1765.2119320000056,
+    "max": 1765.2119320000056,
+    "mean": 591.4
+  },
+  "recall_p95_under_deadline": true,
+  "plan_vec": [
+    "SEARCH m USING INDEX idx_memory_repo_tier_type (repo=?)",
+    "USE TEMP B-TREE FOR ORDER BY"
+  ],
+  "plan_fts": [
+    "SCAN memory_fts VIRTUAL TABLE INDEX 0:M1",
+    "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)",
+    "USE TEMP B-TREE FOR ORDER BY"
+  ],
+  "db_path": null
+}

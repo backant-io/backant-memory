@@ -1,6 +1,7 @@
 import { isBusyError, type MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import { embeddingToJson } from "../../memory/embedding-util.js";
+import { quantizeEmbeddings, QUANTIZE_BUDGET_MS } from "../../memory/embedding-storage.js";
 import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/cache.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
@@ -210,12 +211,11 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     { ...base, cue: ftsQuery(deps.input.cue) }
   );
 
-  const vecRows = await deps.db.all<{ id: string; distance: number }>(
-    `SELECT m.id, vector_distance_cos(m.embedding, vector32(@vec)) AS distance
-     FROM memory m
-     WHERE m.embedding IS NOT NULL ${repoClause} ${tierClause} ${typesClause} ${validityClause}
-     ORDER BY distance ASC LIMIT ${HYBRID_TOP_N}`,
-    { ...base, vec: queryJson }
+  // Legacy vector32 blobs are rewritten a slice at a time so this stays
+  // inside the prompt hook's 2.5s deadline on a 10k–100k row store.
+  const storage = await quantizeEmbeddings(deps.db, { budgetMs: QUANTIZE_BUDGET_MS });
+  const vecRows = await vectorCandidates(
+    deps.db, storage, queryJson, repoClause, tierClause, typesClause, validityClause, base
   );
 
   // Batch the row fetch — single IN query instead of N SELECT … WHERE id = ?
@@ -303,6 +303,36 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   }
 
   return top;
+}
+
+/** Top-N cosine hits. A fully quantized store is one vector8 scan. A store
+ *  still holding vector32 blobs runs both casts and merges — one distance
+ *  function cannot compare the two blob types. */
+async function vectorCandidates(
+  db: MemoryDb,
+  mode: "vector8" | "mixed",
+  queryJson: string,
+  repoClause: string,
+  tierClause: string,
+  typesClause: string,
+  validityClause: string,
+  base: Record<string, string>
+): Promise<{ id: string; distance: number }[]> {
+  const sqlFor = (fn: "vector8" | "vector32", mod: number | null) =>
+    `SELECT m.id, vector_distance_cos(m.embedding, ${fn}(@vec)) AS distance
+     FROM memory m
+     WHERE m.embedding IS NOT NULL
+       ${mod === null ? "" : `AND length(m.embedding) % 4 = ${mod}`}
+       ${repoClause} ${tierClause} ${typesClause} ${validityClause}
+     ORDER BY distance ASC LIMIT ${HYBRID_TOP_N}`;
+  const params = { ...base, vec: queryJson };
+  if (mode === "vector8") return db.all(sqlFor("vector8", null), params);
+  const v8 = await db.all<{ id: string; distance: number }>(sqlFor("vector8", 3), params);
+  const v32 = await db.all<{ id: string; distance: number }>(sqlFor("vector32", 0), params);
+  return [...v8, ...v32]
+    .map((r) => ({ id: r.id, distance: Number(r.distance) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, HYBRID_TOP_N);
 }
 
 function ftsQuery(cue: string): string {

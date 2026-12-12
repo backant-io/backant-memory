@@ -167,7 +167,7 @@ export async function upsertSessionSummary(deps: {
   const existing = await deps.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [id]);
   if (existing) {
     await deps.db.batch([
-      { sql: "UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = vector32(?) WHERE id = ?", args: [deps.content, sources, now, embedding, id] },
+      { sql: "UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = vector8(?) WHERE id = ?", args: [deps.content, sources, now, embedding, id] },
       { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
       { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },
     ]);
@@ -178,7 +178,7 @@ export async function upsertSessionSummary(deps: {
       sql: `INSERT INTO memory
               (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                dream_citations, act_citations, revision_count, embedding)
-            VALUES (?, ?, 'stm', 'session_summary', ?, ?, 1.0, ?, ?, 0, 0, 0, vector32(?))`,
+            VALUES (?, ?, 'stm', 'session_summary', ?, ?, 1.0, ?, ?, 0, 0, 0, vector8(?))`,
       args: [id, repo, deps.content, sources, now, now, embedding],
     },
     { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },

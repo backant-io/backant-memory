@@ -51,7 +51,7 @@ export async function writeEpisode(deps: WriteEpisodeDeps): Promise<{
       sql: `INSERT INTO memory
               (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                dream_citations, act_citations, revision_count, embedding)
-            VALUES (?, ?, 'stm', 'episode', ?, ?, ?, ?, ?, 0, 0, 0, vector32(?))`,
+            VALUES (?, ?, 'stm', 'episode', ?, ?, ?, ?, ?, 0, 0, 0, vector8(?))`,
       args: [id, repo, content, JSON.stringify(sources), weight, now, now, json],
     },
     {

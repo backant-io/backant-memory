@@ -1,0 +1,93 @@
+{
+  "rows": 100000,
+  "fts_rows": 100000,
+  "dim": 1024,
+  "bytes_before": 580329472,
+  "bytes_after": 294191104,
+  "embed_bytes_before": 409600000,
+  "embed_bytes_after": 103500000,
+  "bytes_per_row_before": 5803,
+  "bytes_per_row_after": 2942,
+  "seed_ms": 50636,
+  "quantize_ms": 33947,
+  "quantize_mode": "vector8",
+  "deadline_ms": 2500,
+  "hook_one_recall_ms": 983,
+  "hook_under_deadline": true,
+  "hook_top": "stm_scale_41999",
+  "vec32": {
+    "n": 8,
+    "min": 255.8192160000035,
+    "p50": 269.54989999999816,
+    "p95": 402.40249700000277,
+    "max": 402.40249700000277,
+    "mean": 287.5,
+    "rows": 50,
+    "top": "stm_scale_41999"
+  },
+  "vec8": {
+    "n": 12,
+    "min": 135.21174999998766,
+    "p50": 137.09644200000912,
+    "p95": 143.48667899999418,
+    "max": 143.48667899999418,
+    "mean": 138,
+    "rows": 50,
+    "top": "stm_scale_41999"
+  },
+  "vec_top50_overlap": 50,
+  "vec_top1_same": true,
+  "exact_neighbor": "stm_scale_41999",
+  "exact_neighbor_is_vec8_top": true,
+  "fts_stopword_cue": {
+    "n": 6,
+    "min": 200.35018699999637,
+    "p50": 202.04531600000337,
+    "p95": 213.60122299999784,
+    "max": 213.60122299999784,
+    "mean": 205.6,
+    "rows": 50,
+    "top": "stm_scale_0"
+  },
+  "fts_rare_cue": {
+    "n": 4,
+    "min": 0.06383699999423698,
+    "p50": 0.07398000000102911,
+    "p95": 0.2658249999949476,
+    "max": 0.2658249999949476,
+    "mean": 0.1,
+    "rows": 1,
+    "top": "stm_scale_0"
+  },
+  "recall_bypass_cache": {
+    "n": 12,
+    "min": 375.8981500000082,
+    "p50": 384.0659000000014,
+    "p95": 403.871874000004,
+    "max": 403.871874000004,
+    "mean": 387.9,
+    "rows": 4,
+    "top": "stm_scale_0",
+    "planted_in_top4": true,
+    "exact_neighbor_in_top4": true
+  },
+  "open_ms": {
+    "n": 3,
+    "min": 3.6058350000093924,
+    "p50": 4.478136999998242,
+    "p95": 8.34344099998998,
+    "max": 8.34344099998998,
+    "mean": 5.5
+  },
+  "recall_p95_under_deadline": true,
+  "plan_vec": [
+    "SEARCH m USING INDEX idx_memory_repo_tier_type (repo=?)",
+    "USE TEMP B-TREE FOR ORDER BY"
+  ],
+  "plan_fts": [
+    "SCAN memory_fts VIRTUAL TABLE INDEX 0:M1",
+    "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)",
+    "USE TEMP B-TREE FOR ORDER BY"
+  ],
+  "db_path": null
+}

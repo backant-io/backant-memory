@@ -40,7 +40,7 @@ export async function writeStm(deps: WriteStmDeps): Promise<{
       sql: `INSERT INTO memory
               (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                dream_citations, act_citations, revision_count, embedding)
-            VALUES (?, ?, 'stm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, vector32(?))`,
+            VALUES (?, ?, 'stm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, vector8(?))`,
       args: [
         id,
         repo,

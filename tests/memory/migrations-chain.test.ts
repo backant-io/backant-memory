@@ -11,6 +11,7 @@ import { loadMigrations } from "../../src/memory/migrations.js";
  */
 const CHAIN: { name: string; sha256: string }[] = [
   { name: "000-baseline", sha256: "33fc94f3d5f612bd768f86536033fb7fdf5ddc51c5013a30f49a34e2627bd68f" },
+  { name: "001-vector8", sha256: "b096115ef77c7960966d2ca310f65f09abe773dcabb89b4570aca48f5592f902" },
 ];
 
 describe("migration chain (append-only)", () => {

@@ -30,6 +30,7 @@ export type { Connection, ProvisionResponse, ResolveInput } from "./memory/provi
 
 export { assertEmbeddingModel } from "./memory/embedding-consistency.js";
 export { encodeEmbedding, decodeEmbedding, embeddingToJson } from "./memory/embedding-util.js";
+export { quantizeEmbeddings, QUANTIZE_BUDGET_MS, EMBEDDING_VECTOR_FN } from "./memory/embedding-storage.js";
 
 export { cacheKey, currentMemorySeq, readCache, writeCache } from "./memory/cache.js";
 export type { CacheKeyInput } from "./memory/cache.js";

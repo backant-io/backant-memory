@@ -2,11 +2,19 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { openMemoryDb } from "../../src/memory/libsql-db.js";
+import { isBusyError, openMemoryDb } from "../../src/memory/libsql-db.js";
 
 let tempDir: string;
 afterEach(() => {
   if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+});
+
+describe("isBusyError", () => {
+  it("retries a same-connection table lock, not only SQLITE_BUSY", () => {
+    expect(isBusyError({ code: "SQLITE_LOCKED", message: "database table is locked" })).toBe(true);
+    expect(isBusyError({ code: "SQLITE_BUSY", message: "database is locked" })).toBe(true);
+    expect(isBusyError(new Error("no such table"))).toBe(false);
+  });
 });
 
 describe("openMemoryDb (libSQL local file)", () => {
@@ -90,11 +98,11 @@ describe("openMemoryDb applies the migration chain", () => {
     tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-mig-"));
     const db = await openMemoryDb({ localPath: join(tempDir, "mem.db") });
     const ledger = await db.all<{ name: string }>("SELECT name FROM schema_migrations ORDER BY name");
-    expect(ledger.map((r) => r.name)).toContain("000-baseline");
+    expect(ledger.map((r) => r.name)).toEqual(["000-baseline", "001-vector8"]);
     const stamp = await db.get<{ value: string }>(
       "SELECT value FROM memory_meta WHERE key='schema_version'"
     );
-    expect(stamp?.value).toBe("000-baseline");
+    expect(stamp?.value).toBe("001-vector8");
     await db.close();
   });
 
