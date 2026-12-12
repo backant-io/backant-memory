@@ -7,14 +7,16 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | Field | Value |
 |---|---|
 | EVAL_AGENT | grok |
-| EVAL_MODEL | grok-4.7-medium-fast |
+| EVAL_MODEL | grok-4.7 |
+| EVAL_EFFORT | medium |
 | JUDGE_AGENT | grok |
-| JUDGE_MODEL | grok-4.7-high |
+| JUDGE_MODEL | grok-4.7 |
+| JUDGE_EFFORT | high |
 | Notes | Grok discards `UserPromptSubmit` `additionalContext`; the harness runs the arm's recall hooks and prepends their context to the prompt so injection is still measured. `native` is skipped under EVAL_AGENT=grok (Claude Code auto-memory). Stop/PostToolUse hooks are loaded from the arm's `GROK_HOME` (`grok inspect`, CLI 1.0.106) and run inside `grok -p` only after sign-in. A `{"type":"error"}` result is a failed run. Read-only arms use `dontAsk` and disallow write, search_replace, and image tools (`Edit` and `GenerateVideo` name no tool). |
 
 ## Tracks
 
-`XAI_API_KEY` is unset, so `grok -p` exits before hooks run and the two DEV tasks are not run. This orchestrator has no agent ids. Round 1 from the branches that exist (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
+`XAI_API_KEY` is set on this environment. The grok CLI (`grok models`) has `grok-4.7`, not `grok-4.7-medium-fast` or `grok-4.7-high`. Effort is `--reasoning-effort` (`low`, `medium`, `high`, `xhigh`). Rows above that used the old ids are not comparable to later rows. Round 1 (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
 
 | track | round 1 | product diff vs main |
 |---|---|---|
@@ -39,8 +41,11 @@ Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) =
 | competitor-claude-mem | save-and-find canary passed (own dir and port, telemetry off, home unchanged). DEV ranking did not run | not merged; not a token win |
 | agent-cli | not measured. Canary: CLI writes are visible to hook recall, and a credentialed GitHub remote keeps Flask and Express in different stores | not merged; not a token win |
 | judge-reliability | model round did not start. Offline: a malformed judge reply is now `correct: false` (`shape` or `parse`) instead of dropped or counted correct. Prompt unchanged | not merged; not a token win |
+| competitor-others | canaries passed for `lean`, `bank`, and `sqlite` (own store, not the git repo). DEV ranking did not run. `aim` was not added: it wrote `repo/.aim` | not merged; not a token win |
+| embedding-model | no gain. Hybrid hit@1 did not move; `qwen3-embedding:4b` missed the cold hook deadline. Default stays `qwen3-embedding:0.6b`. No product change | none |
+| security-poisoning | not a protocol win. Span canaries in the recall string 5/5 → 0/5; sealed wording unchanged (0/323). Tokens not measured | not merged |
 
-Eight tracks have no branch yet.
+Five tracks have no branch yet: `failures`, `staleness`, `public-benchmarks`, `eval-statistics`, `storage-scale`.
 
 Probe `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` booted a fresh VM from `hillclimb/main` at `cb1cfc2`. `XAI_API_KEY` was unset and `~/.grok/auth.json` was absent there too, so the two-task DEV run did not start.
 
