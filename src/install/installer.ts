@@ -6,7 +6,7 @@ import { ensureToken } from "../daemon/token.js";
 import { installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
 import { upsertManagedBlock, removeManagedBlock } from "./claude-md.js";
-import { registerHook, unregisterHook } from "./hook-registration.js";
+import { registerHook, unregisterHook, setCompactWindow } from "./hook-registration.js";
 import { installSkill } from "./skill-install.js";
 
 export interface InstallOptions {
@@ -20,6 +20,8 @@ export interface InstallOptions {
   binPath?: string;
   port?: number;
   noHook?: boolean;
+  /** Write Claude Code's autoCompactWindow (tokens); unset = leave it alone. */
+  compactWindow?: number;
   exec?: ExecFn;
 }
 export interface InstallReport {
@@ -86,6 +88,7 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "PreCompact", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "SessionEnd", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
   }
+  if (o.compactWindow !== undefined) setCompactWindow(join(claudeDir, "settings.json"), o.compactWindow);
   return { token, port, url };
 }
 

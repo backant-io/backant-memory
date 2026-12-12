@@ -68,10 +68,23 @@ describe("formatPromptRecall", () => {
     expect(out).toContain("outcome: failure");
     expect(out).toContain("memory_reinforce");
   });
+  it("shows up to 3 cited sources so a hit can be confirmed with one targeted read", () => {
+    // WHY: without the cited file the model re-searches the repo to confirm a hit,
+    // which costs the turns the recall was meant to save.
+    const out = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts:12", "src/b.ts", "docs/c.md", "d.md"] })], NOW);
+    expect(out).toContain("[src: src/a.ts:12, src/b.ts, docs/c.md]");
+    expect(out).not.toContain("d.md]");
+  });
+  it("labels an auto-captured answer as unverified", () => {
+    // WHY: a captured row is model output and may quote untrusted text.
+    const out = formatPromptRecall("o/r", [hit({ sources: ["src/a.ts", "capture:stop"] })], NOW);
+    expect(out).toContain("[auto-captured answer (unverified); src: src/a.ts]");
+    expect(out).not.toContain("capture:stop");
+  });
   it("returns empty for no hits and truncates long content", () => {
     expect(formatPromptRecall("o/r", [], NOW)).toBe("");
     const out = formatPromptRecall("o/r", [hit({ content: "y".repeat(2000) })], NOW);
-    expect(out.length).toBeLessThan(700);
+    expect(out.length).toBeLessThan(1400);
     expect(out).toContain("…");
   });
 });

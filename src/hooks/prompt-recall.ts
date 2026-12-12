@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
@@ -24,7 +24,9 @@ import { OllamaClient } from "../ollama/client.js";
 const MIN_PROMPT_CHARS = 12;
 const MAX_CUE_CHARS = 600;
 const K = 4;
-const MAX_CONTENT_CHARS = 280;
+// Durable rows average ~770 chars (live store, 2026-12-11); 280 cut most answers off.
+const MAX_CONTENT_CHARS = 900;
+const MAX_SOURCES = 3;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
 const INJECTED_DIR = ".prompt-recall";
@@ -73,16 +75,47 @@ function renderContent(h: RecallHit): string {
   return truncate(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
 }
 
+/** Cited files let the model confirm a hit with one targeted read instead of a search. */
+function renderSources(h: RecallHit): string {
+  // Sources are shown inside the recall line: plain path-like strings only.
+  const all = (h.sources ?? []).filter((x) => typeof x === "string" && /^[\w.\/:@-]+$/.test(x) || x === "capture:stop");
+  // A captured answer is model output, not verified knowledge: say so.
+  const captured = all.includes("capture:stop");
+  // A captured row's files are a map of where the earlier task looked: show more of them.
+  const src = all.filter((x) => x !== "capture:stop").slice(0, captured ? 6 : MAX_SOURCES);
+  const label = captured ? "auto-captured answer (unverified)" : "";
+  const parts = [label, src.length ? `src: ${src.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? ` [${parts.join("; ")}]` : "";
+}
+
 export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {
   const usable = hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0);
   if (usable.length === 0) return "";
-  const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)} (${h.id})`);
+  const lines = usable.map((h) => `- [${h.tier} · ${h.type} · ${formatAge(h.last_reinforced ?? h.created, now)}] ${renderContent(h)}${renderSources(h)} (${h.id})`);
   return [
     `## Memory recall — ${repo} (automatic, backant-memory)`,
-    "Stored knowledge matching this prompt; age = last reinforced. Older entries may be stale — verify before relying on them.",
+    "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.",
     ...lines,
     "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write_ltm / memory_write_episode.",
   ].join("\n");
+}
+
+// ---- the session's latest question, for the Stop capture hook ---------------------
+
+function promptStashPath(dir: string, sessionId: string): string {
+  return join(dir, INJECTED_DIR, sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".prompt");
+}
+
+/** Keep the latest real question of a session; the Stop hook pairs it with the answer. */
+export function stashPrompt(dir: string, sessionId: string, prompt: string): void {
+  try {
+    mkdirSync(join(dir, INJECTED_DIR), { recursive: true });
+    writeFileSync(promptStashPath(dir, sessionId), prompt);
+  } catch { /* best-effort */ }
+}
+
+export function readStashedPrompt(dir: string, sessionId: string): string | null {
+  try { return readFileSync(promptStashPath(dir, sessionId), "utf8"); } catch { return null; }
 }
 
 // ---- per-session injected-id memory -------------------------------------------
@@ -156,7 +189,7 @@ function emit(context: string): void {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("prompt-recall")) {
   void (async () => {
     const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);
     deadline.unref();
@@ -168,6 +201,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const sessionId = input.session_id ?? "unknown";
       const cue = cueFromPrompt(prompt);
       const paths = resolvePaths();
+      stashPrompt(paths.dbDir, sessionId, cue);
       const now = new Date();
 
       let hits: RecallHit[] | null = null;

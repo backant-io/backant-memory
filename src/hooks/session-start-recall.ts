@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
 import { readFileSync } from "node:fs";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -57,12 +57,19 @@ export function chooseCues(taskState: TaskStateForCues | null): string[] {
  *  must not also compete for the cue-recall lines. */
 const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state"]);
 
+const DIGEST_MAX_ROWS = 6;
+const DIGEST_MAX_CHARS = 300;
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+
 export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
   hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type));
   if (hits.length === 0) return "";
+  // Kept small on purpose: the digest is re-read on every turn of the session,
+  // and per-prompt recall brings the rows a task needs (eval 2026-12-11: the
+  // 12 full rows cost ~4K tokens per task and added no correct answers).
   const lines = dedupeById(hits)
-    .slice(0, 12)
-    .map((h) => `- (${h.type}) ${h.content}`);
+    .slice(0, DIGEST_MAX_ROWS)
+    .map((h) => `- (${h.type}) ${clip(h.content.replace(/\s+/g, " "), DIGEST_MAX_CHARS)}`);
   return `## Project memory — ${repo}\n\nRecalled durable knowledge for this repo (do not relearn):\n${lines.join("\n")}`;
 }
 
@@ -86,7 +93,9 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
   try {
     const { active } = await taskStateRead({ db, input: {} });
     const epic = active[0];
-    if (epic) return { title: epic.title, plan: epic.plan, touched: epic.touched };
+    // plan and touched are optional in the task_state schema: default them here,
+    // the one reader every digest goes through.
+    if (epic) return { title: epic.title ?? "", plan: epic.plan ?? [], touched: epic.touched ?? [] };
   } catch {
     /* Layer 1 task_state tool unavailable — fall back to fixed cues */
   }
@@ -104,6 +113,17 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
  * A handoff brief written by the daemon is prepended as the first section; a
  * store with no `handoff_brief` rows (any standalone install) adds nothing.
  */
+/**
+ * Headless sessions (`claude -p`, the SDK: agents) get no digest. Per-prompt
+ * recall brings what a task needs, and the digest is re-read on every turn
+ * (eval 2026-12-11: without it single tasks used 61% fewer tokens than no
+ * memory on memory-relevant tasks, against 57% with it, and control tasks no
+ * longer cost more). Interactive sessions keep it for the resume brief.
+ */
+export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk");
+}
+
 export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
@@ -143,11 +163,12 @@ export async function buildDigestForCwd(
   return [handoffSection, lastSessionSection, digest].filter(Boolean).join("\n\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("session-start-recall")) {
   void (async () => {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
     const deadline = setTimeout(() => process.exit(0), 5000);
     deadline.unref();
+    if (!wantsDigest()) process.exit(0);
 
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 
