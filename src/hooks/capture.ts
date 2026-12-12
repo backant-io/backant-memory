@@ -23,7 +23,11 @@ const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
+// A 10-file list made the next task read more. Keep a short map: 4 files, each with a role.
+export const AREA_MAP_MAX = 4;
+const MAX_ROLE_CHARS = 80;
 const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
+const FILE_EXT = "ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css";
 
 /**
  * Question and answer can quote untrusted text. Neutralize the characters that
@@ -48,9 +52,9 @@ export function citedFiles(answer: string): string[] {
   return out;
 }
 
-// ---- files the task read (PostToolUse on Read/Grep/Glob) ------------------------
-// The answer cites only some files; the files read are the map a later task in
-// the same area needs. Recorded per session, merged into the Stop capture.
+// ---- files the task read (PostToolUse on Read) ----------------------------------
+// Recorded per session and merged into the Stop capture. The stored map keeps
+// at most AREA_MAP_MAX of them, after cited files.
 
 const readsPath = (dir: string, sessionId: string) => join(dir, ".prompt-recall", sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".reads");
 
@@ -78,18 +82,72 @@ export function takeReads(dir: string, sessionId: string): string[] {
   } catch { return []; }
 }
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Clause that cites `file`, with the path taken out, so a later task can see what the file is for. */
+export function fileRole(answer: string, file: string): string {
+  const at = answer.indexOf(file);
+  if (at < 0) return "";
+  let s = at;
+  let e = at + file.length;
+  while (s > 0 && !/[.;!?\n]/.test(answer[s - 1]!)) s--;
+  while (e < answer.length && !/[.;!?\n]/.test(answer[e]!)) e++;
+  let clause = answer.slice(s, e);
+  const before = clause.slice(0, at - s);
+  const prev = [...before.matchAll(new RegExp(`(?:[\\w.-]+\\/)*[\\w.-]+\\.(?:${FILE_EXT})(?::\\d+(?:-\\d+)?)?`, "g"))];
+  const last = prev.at(-1);
+  if (last) clause = clause.slice(last.index! + last[0].length);
+  clause = clause.replace(new RegExp(`(?:\\b(?:in|at|see|from|of)\\s+)?\`?${escapeRe(file)}(?::\\d+(?:-\\d+)?)?\`?`, "g"), " ");
+  let role = neutralize(clause).replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").replace(/^[\s,;:.()—\-]+|[\s,;:.()—\-]+$/g, "").trim();
+  role = role.replace(/^(?:and|see|in|at|from|of)\s+/i, "").replace(/;/g, ",");
+  if (role.length < 12 || !/[A-Za-z]{4}/.test(role)) return "";
+  return role.length > MAX_ROLE_CHARS ? role.slice(0, MAX_ROLE_CHARS - 1).trimEnd() + "…" : role;
+}
+
+export interface AreaMapEntry { file: string; role: string }
+
+/** At most AREA_MAP_MAX files: cited files that say what they are, then other cited files, then reads. */
+export function selectAreaMap(answer: string, cited: string[], reads: string[]): AreaMapEntry[] {
+  const pool = [...cited, ...reads];
+  const shadows = new Set(pool.filter((f) => !f.includes("/") && pool.some((g) => g !== f && g.endsWith("/" + f))));
+  const items: { file: string; cited: boolean; index: number }[] = [];
+  const seen = new Set<string>();
+  const push = (file: string, isCited: boolean) => {
+    if (seen.has(file) || shadows.has(file)) return;
+    seen.add(file);
+    items.push({ file, cited: isCited, index: items.length });
+  };
+  for (const f of cited) push(f, true);
+  for (const f of reads) push(f, false);
+  const ranked = items.map((it) => {
+    const role = fileRole(answer, it.file);
+    const line = new RegExp(`${escapeRe(it.file)}:\\d`).test(answer);
+    const score = (it.cited ? 4 : 0) + (line ? 2 : 0) + (role.length >= 12 ? 2 : 0);
+    return { ...it, role, score };
+  });
+  return ranked
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, AREA_MAP_MAX)
+    .sort((a, b) => a.index - b.index)
+    .map(({ file, role }) => ({ file, role }));
+}
+
+function renderAreaMap(map: AreaMapEntry[]): string {
+  const parts = map.map((m) => (m.role ? `${m.file} - ${m.role}` : m.file));
+  return neutralize(`Map: ${parts.join("; ")}`);
+}
+
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {
   const a = neutralize(answer);
   if (a.length < MIN_ANSWER_CHARS) return null;
   const cited = citedFiles(answer);
   if (cited.length === 0 && reads.length === 0) return null;
-  // Cited files first (they hold the answer), then the other files the task read.
-  const all = [...new Set([...cited, ...reads])];
-  // "calendar.ts" adds nothing next to "src/calendar.ts".
-  const files = all.filter((f) => f.includes("/") || !all.some((g) => g !== f && g.endsWith("/" + f))).slice(0, MAX_SOURCES);
+  const map = selectAreaMap(answer, cited, reads);
+  if (map.length === 0) return null;
   const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
-  return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
+  // The map is the first line so recall keeps it when the answer is clipped.
+  return { content: `${renderAreaMap(map)}\n${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...map.map((m) => m.file), "capture:stop"] };
 }
 
 interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }

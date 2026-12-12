@@ -81,8 +81,8 @@ function renderSources(h: RecallHit): string {
   const all = (h.sources ?? []).filter((x) => typeof x === "string" && /^[\w.\/:@-]+$/.test(x) || x === "capture:stop");
   // A captured answer is model output, not verified knowledge: say so.
   const captured = all.includes("capture:stop");
-  // A captured row's files are a map of where the earlier task looked: show more of them.
-  const src = all.filter((x) => x !== "capture:stop").slice(0, captured ? 6 : MAX_SOURCES);
+  // A captured row is a short area map (4 files). A longer list made the next task read more.
+  const src = all.filter((x) => x !== "capture:stop").slice(0, captured ? 4 : MAX_SOURCES);
   const label = captured ? "auto-captured answer (unverified)" : "";
   const parts = [label, src.length ? `src: ${src.join(", ")}` : ""].filter(Boolean);
   return parts.length ? ` [${parts.join("; ")}]` : "";
