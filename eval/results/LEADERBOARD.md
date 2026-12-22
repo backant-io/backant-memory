@@ -180,6 +180,17 @@ Correct answers: `none` 17/36, 11/36, 16/36. `code` 14/36, 12/36, 22/36. `auto` 
 
 Does the Claude result hold for this model? The token saving of `code` against `none` holds: -35%, and the interval stays below zero. Turns fall from 5.4 to 3.7. Correct answers do not fall. The time saving does not hold: `code` and `auto` took longer than `none`. Saved answers do not beat `code` on tokens. In pass 3, `auto` used more tokens than `code`.
 
+Hook time and first token, measured later on this machine, build of `c36d737`. Not a protocol run. The prompt is `flask-1-A`. The hook wrote 7,527 characters. Each hook call used a new session, so the hook did the work again.
+
+| what | times | median |
+|---|---|---|
+| prompt hook alone, first call | 841 ms | |
+| prompt hook alone, next five calls | 649, 669, 656, 644, 648 ms | 656 ms |
+| first model event, short prompt (47 characters), 3 calls | 1,618, 1,427, 1,722 ms | 1,618 ms |
+| first model event, same ask plus the hook text (7,581 characters), 3 calls | 2,557, 2,384, 2,403 ms | 2,403 ms |
+
+The longer prompt moves the first model event by about 0.8 s. The hook adds about 0.7 s. Together that is about 1.5 s. The confirmation run took 21.9 s for `none`, and `code` took 30% more. These two times do not cover that gap. The first-token calls asked for one word, so they are not the time of a full task.
+
 Agents started after this table, from `hillclimb/main` at `214a18a`:
 
 | track | agent |
@@ -297,7 +308,7 @@ Rebase before the next edit. The tracks that started from `214a18a` work on old 
 - `facts-not-in-code`: this is built. The prompt hook saves what the user types and the answers to questions of the agent (type `user_said`), and a later prompt gets them back in places of their own. Do not build a second one. In `claude -p` and `grok -p` it saves only with `BACKANT_MEMORY_SAID=all`; the arms of `eval/run.mjs` set this. Useful work: run `eval/tasks/facts.jsonl` with `none`, `product` and `log` on the grok runner.
 - `selection`: the weights and the limits were chosen with labelled rows for real prompts (see "Recall on real prompts"). A candidate must not find fewer of the necessary rows there. The code gate asks the embedding model.
 - `memory-adds`: the saved answers of the agent (`auto`) add nothing that we can prove, with two models now.
-- Open question of `grok-confirm`: why do `code` and `auto` take 30 to 39% more time with grok, when they take 20% less with Claude Code? Measure the time of the hook alone on that machine (no GPU: the embedding call can take its full second) and the time of the first token with a longer prompt.
+- Open question of `grok-confirm`: why do `code` and `auto` take 30 to 39% more time with grok, when they take 20% less with Claude Code? On this machine the prompt hook takes about 0.7 s and the longer prompt moves the first model event by about 0.8 s. That is about 1.5 s. It does not cover the extra time of the confirmation run. The rest is still open.
 - `eval/tasks/public-test.jsonl` and `eval/tasks/facts-test.jsonl` are used. A new confirmation needs new repos.
 
 ## Open ideas
