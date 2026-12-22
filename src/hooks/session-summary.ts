@@ -238,7 +238,7 @@ export function takeRefill(dir: string, sessionId: string): Refill {
 
 /** Deterministic per-session id so PreCompact and SessionEnd upsert the same row. */
 export function sessionSummaryId(startedAtIso: string, sessionId: string): string {
-  const h = createHash("sha1").update(sessionId).digest("hex").slice(0, 8);
+  const h = createHash("sha256").update(sessionId).digest("hex").slice(0, 8);
   return `stm_${startedAtIso.slice(0, 10)}_ss${h}`;
 }
 

@@ -126,7 +126,7 @@ Repos that were not used for tuning: 24 questions about two private repos (870 a
 | `code` | -32% [-42, -20] | -38% | -20% [-27, -13] | -37% [-44, -29] | 44/48 |
 | `auto` | -38% [-47, -26] | -45% | -23% [-30, -15] | -40% [-48, -31] | 43/48 |
 
-What is not proven: the gain from saved answers. In passes 2 and 3 of DEV it is -6% [-15, +3], in the private repos -4% [-15, +10], and in all 60 tasks of both sets -6% [-12, 0].
+What is not proven: the gain from saved answers. See the end of the competitor ranking for all runs together.
 
 What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
 
@@ -143,9 +143,43 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 | a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
-## Competitor ranking
+## Competitor ranking (Claude Code runner, 2026-12-22)
 
-Not yet measured with this runner.
+One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetition, 252 runs, no failed run. Each system has its own empty store. The agent-driven systems get the same instruction: look in the memory first, save what you found before the final answer. Build `f5cf655`.
+
+| system | tokens against `none` | pass 1 / 2 / 3 | time | cost | correct | memory calls for each task |
+|---|---|---|---|---|---|---|
+| `none` | | | | | 19/36 | 0 |
+| `code`, ours, nothing saved | -39% [-46, -30] | -46% / -40% / -28% | -23% | -51% | 22/36 | 0 |
+| `auto`, ours, with captured answers | -34% [-42, -26] | -44% / -34% / -21% | -19% | -40% | 21/36 | 0 |
+| `log`, all answers of earlier sessions at the start | +10% [+1, +19] | +8% / +12% / +8% | +4% | +40% | 21/36 | 0 |
+| `native`, auto-memory of Claude Code | +93% [+79, +109] | +110% / +93% / +79% | +58% | +98% | 19/36 | 2.7 |
+| `kg`, MCP knowledge graph | +135% [+115, +157] | +147% / +137% / +121% | +49% | +110% | 18/36 | 2.4 |
+| `basic`, basic-memory | +182% [+161, +208] | +191% / +181% / +175% | +80% | +158% | 14/36 | 2.6 |
+
+Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
+
+What saved answers add to our hook, all runs together (5 repetitions on DEV and 2 on two private repos, 60 tasks): -4% [-10, +2] tokens. Pass 2 +4% [-4, +15], pass 3 -10% [-19, -1]. Not proven.
+
+## Long sessions (Claude Code runner, 2026-12-22)
+
+`chain`: flask, express and ripgrep, one session for each repo, 55 steps for each arm, 27 graded questions, 1 repetition. `+w200000` sets the compact window of Claude Code to 200,000 tokens. The tokens include the compaction calls (estimate). One repetition cannot show a small difference in correct answers.
+
+| arm | tokens | time | cost | correct | seconds for each compaction |
+|---|---|---|---|---|---|
+| `none` | 23.7M | 484 s | $6.05 | 12/27 | |
+| `none+w200000` | -50% | +21% | -8% | 13/27 | 20.3 (4 times) |
+| `auto+w200000` | -54% | -1% | -16% | 11/27 | 4.1 (4 times) |
+| `none+w100000` | -68% | +68% | +1% | 13/27 | 16.8 (19 times) |
+| `auto+w100000` | -70% | +10% | -11% | 9/27 | 4.3 (18 times) |
+
+These runs used a text for the summary call that asks for 250 words. The product uses a longer text now, because a real session has rules and open tasks that must stay. Test with 60 facts in one session, 4 runs for each text:
+
+| text for the summary call | facts kept | seconds | summary tokens | cost of one compaction |
+|---|---|---|---|---|
+| none (default of Claude Code) | 60 of 60 | 22.9 | 2892 | $0.066 |
+| 250 words | 59 to 60 | 7.5 | 955 | $0.036 |
+| the product text | 60 of 60 | 14.0 | 1858 | $0.047 |
 
 ## Open ideas
 
