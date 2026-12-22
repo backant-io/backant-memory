@@ -49,6 +49,12 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
+Competitors for `passes --systems`: `kg`, `basic`, `native`, `lean` (`memory-lean@1.7.0`), `bank` (`@allpepper/memory-bank-mcp@0.2.2`), `sqlite` (`@pepk/mcp-memory-sqlite@1.1.1`) and `claude-mem` (`claude-mem@17.3.7`, needs bun). Each one has a pinned version, an empty store, its own HOME in the store, no telemetry and the same instruction; only the sentence that names the tools changes. Before a ranking, do the save-and-find check: `node eval/run.mjs canary --tasks eval/tasks/public-dev.jsonl --systems kg,basic,native,lean,bank,sqlite,claude-mem --stores <empty dir>`. The first check of `claude-mem` downloads about 900 MB for its vector search and can fail; do it again, and use the same `--stores` for `passes`.
+
+`claude-mem` runs without its observer, hooks and session-start context. The observer starts more model sessions through the Claude CLI and writes to the live Claude Code directory. The numbers are for its save and search tools, not for the full plugin.
+
+A row has `memory_calls`: the number of calls to the memory of that system. If a memory hook or server had a timeout, the row has `memory_fault` and `ok: false`: `curve`, `judge` and `report` do not count it, and the same `passes` command does that task again.
+
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):

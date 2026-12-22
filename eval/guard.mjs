@@ -24,7 +24,7 @@ export function wantHooks(name, a) {
 export async function storeRows(dir) {
   const files = existsSync(dir) ? readdirSync(dir, { recursive: true }).map((f) => join(dir, String(f))) : [];
   const dbs = files.filter((f) => /\/ns-[^/]*\.db$/.test(f));
-  if (!dbs.length) return files.filter((f) => /\.(md|jsonl)$/.test(f) && statSync(f).size > 0).length;
+  if (!dbs.length) return files.filter((f) => /\.(md|jsonl|db|sqlite3?)$/.test(f) && statSync(f).size > 0).length;
   const { createClient } = await import("@libsql/client");
   let n = 0;
   for (const f of dbs) {

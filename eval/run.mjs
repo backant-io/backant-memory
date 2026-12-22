@@ -10,15 +10,19 @@
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
 //   node eval/run.mjs curve  --in r.jsonl[,more.jsonl] [--base none]
+//   node eval/run.mjs canary --tasks t.jsonl --systems kg,basic --stores <empty dir>
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { claudeMemWorker } from "./claude-mem.mjs";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
+import { memoryUse } from "./memory-use.mjs";
 import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
 import { readTrace, storeRows, wantHooks } from "./guard.mjs";
 import { firstGood, interleavedJobs, interval, mean, pairRuns, runNoise, seeded } from "./stats.mjs";
@@ -307,7 +311,8 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
     ];
     bin = "claude";
-    env = { ...process.env, ...a.env };
+    // A busy machine starts a server slowly. The default limit of 30 s then drops the memory without an error.
+    env = { ...process.env, MCP_TIMEOUT: "120000", ...a.env };
   }
   return new Promise((done) => {
     const p = spawn(bin, argv, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -319,14 +324,16 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       clearTimeout(kill);
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       let j = null, trace = {};
-      if (EVAL_AGENT === "claude") ({ result: j, ...trace } = readTrace(out));
-      else try { j = JSON.parse(out); } catch { /* fall through */ }
+      if (EVAL_AGENT === "claude") {
+        ({ result: j, ...trace } = readTrace(out));
+        Object.assign(trace, memoryUse(out.split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })));
+      } else try { j = JSON.parse(out); } catch { /* fall through */ }
       const u = parseUsage(j);
       done({
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL, effort: EVAL_EFFORT,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
         started_at: started, ...trace,
-        ok: !!j && !u.is_error, exit: code,
+        ok: !!j && !u.is_error && !trace.memory_fault, exit: code,
         tokens: u.tokens, total_tokens: u.total_tokens,
         cost_usd: u.cost_usd, turns: u.turns,
         duration_ms: j?.duration_ms ?? Date.now() - started, wall_ms: Date.now() - started,
@@ -354,7 +361,7 @@ async function cmdRun() {
       const [t, a, rep] = jobs[i++];
       const r = await runOne(t, a, rep);
       appendFileSync(out, JSON.stringify(r) + "\n");
-      process.stderr.write(`[${++n}/${jobs.length}] ${t.id} ${a} rep${rep}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns, ${(r.duration_ms / 1000).toFixed(1)}s` : `FAILED exit=${r.exit}`}\n`);
+      process.stderr.write(`[${++n}/${jobs.length}] ${t.id} ${a} rep${rep}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns, ${(r.duration_ms / 1000).toFixed(1)}s` : `FAILED ${r.memory_fault ?? `exit=${r.exit}`}`}\n`);
     }
   }));
 }
@@ -387,7 +394,7 @@ async function cmdChain() {
       for (let step = 0; step < ts.length; step++) {
         const r = await runOne(ts[step], a, rep, { id, step, resume });
         appendFileSync(out, JSON.stringify(r) + "\n");
-        process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`);
+        process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED ${r.memory_fault ?? `exit=${r.exit}`}`}\n`);
         if (!r.ok || !r.session_id) break;
         resume = r.session_id;
       }
@@ -405,7 +412,14 @@ async function cmdChain() {
 const useAndSave = (tools) => `You have a memory system that keeps what earlier sessions learned. ${tools} Check it first for this topic before you search the code. Before your final answer, save the facts you found (which files, the names, how the parts connect) with it, so that a later session can use them.`;
 const NO_NATIVE = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 
-function systemArm(name, store) {
+// A HOME of its own for each npx server. The npm cache stays, so a start is not a download.
+const ownHome = (store) => {
+  const home = join(store, "home");
+  mkdirSync(home, { recursive: true });
+  return { HOME: home, npm_config_cache: process.env.npm_config_cache ?? join(homedir(), ".npm") };
+};
+
+async function systemArm(name, store) {
   const dist = resolve(args.dist ?? join(ROOT, "dist"));
   const tools = [...READ_TOOLS];
   mkdirSync(store, { recursive: true });
@@ -422,8 +436,18 @@ function systemArm(name, store) {
         : `cat ${JSON.stringify(f)} 2>/dev/null || true`;
       return { hooks: { SessionStart: [{ hooks: [{ type: "command", command: show }] }], Stop: [{ hooks: [{ type: "command", command: save }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false, append: "Notes from earlier sessions, if any, are in the session context. Use them before you search the code." };
     }
-    case "kg": return { hooks: {}, mcp: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"], env: { MEMORY_FILE_PATH: join(store, "kg.jsonl") } } }, tools: [...tools, "mcp__memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory\" (tools mcp__memory__*: search_nodes, open_nodes, create_entities, add_observations).") };
-    case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools bm_write, bm_search, bm_read; pass project \"main\" on every call).") };
+    case "kg": return { hooks: {}, mcp: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"], env: { ...ownHome(store), MEMORY_FILE_PATH: join(store, "kg.jsonl") } } }, tools: [...tools, "mcp__memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory\" (tools mcp__memory__*: search_nodes, open_nodes, create_entities, add_observations).") };
+    case "basic": return { hooks: {}, mcp: { "basic-memory": { command: "uvx", args: ["basic-memory@1.1.0", "mcp"], env: { BASIC_MEMORY_CONFIG_DIR: join(store, "cfg"), BASIC_MEMORY_HOME: join(store, "notes"), BASIC_MEMORY_FORCE_LOCAL: "1", BASIC_MEMORY_NO_PROMOS: "1", HOME: join(store, "home"), UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(homedir(), ".cache/uv") } } }, tools: [...tools, "mcp__basic-memory"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"basic-memory\" (tools bm_write, bm_search, bm_read; pass project \"main\" on every call).") };
+    // Same tools as kg with short search replies. Its own instruction block is off.
+    case "lean": return { hooks: {}, mcp: { "memory-lean": { command: "npx", args: ["-y", "memory-lean@1.7.0"], env: { ...ownHome(store), MEMORY_FILE_PATH: join(store, "memory.jsonl"), MEMORY_INSTRUCTIONS: "off" } } }, tools: [...tools, "mcp__memory-lean"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-lean\" (tools mcp__memory-lean__*: search_nodes, open_nodes, create_entities, add_observations).") };
+    // One directory of notes, no search index: the agent lists files, then reads.
+    case "bank": return { hooks: {}, mcp: { "memory-bank": { command: "npx", args: ["-y", "@allpepper/memory-bank-mcp@0.2.2"], env: { ...ownHome(store), MEMORY_BANK_ROOT: join(store, "bank") } } }, tools: [...tools, "mcp__memory-bank"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-bank\" (tools mcp__memory-bank__*: list_projects, list_project_files, memory_bank_read, memory_bank_write, memory_bank_update).") };
+    // SQLite form of kg. It always opens ~/.claude/memory.db, so its HOME must be in the store.
+    case "sqlite": return { hooks: {}, mcp: { "memory-sqlite": { command: "npx", args: ["-y", "@pepk/mcp-memory-sqlite@1.1.1"], env: ownHome(store) } }, tools: [...tools, "mcp__memory-sqlite"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"memory-sqlite\" (tools mcp__memory-sqlite__*: search_nodes, open_nodes, create_entities, add_observations).") };
+    case "claude-mem": {
+      const { script, env } = await claudeMemWorker(store);
+      return { hooks: {}, mcp: { "claude-mem": { command: NODE, args: [script], env } }, tools: [...tools, "mcp__claude-mem"], env: NO_NATIVE, checkDaemon: false, append: useAndSave("It is the MCP server \"claude-mem\" (tools mcp__claude-mem__*: search, timeline, get_observations, save_memory).") };
+    }
     case "backant": {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
@@ -481,9 +505,10 @@ async function cmdPasses() {
       while (i < jobs.length) { const j = jobs[i++]; await j(); }
     }));
   };
-  const record = (r, extra) => { appendFileSync(out, JSON.stringify({ ...r, ...extra }) + "\n"); process.stderr.write(`${extra.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`); };
+  const record = (r, extra) => { appendFileSync(out, JSON.stringify({ ...r, ...extra }) + "\n"); process.stderr.write(`${extra.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED ${r.memory_fault ?? `exit=${r.exit}`}`}\n`); };
   const probe = mkdtempSync(join(tmpdir(), "memprobe-"));
-  for (const s of systems) wantHooks(s, systemArm(s, join(probe, s)));
+  // claude-mem has a worker for each store; its check is the canary command.
+  for (const s of systems.filter((x) => x !== "claude-mem")) wantHooks(s, await systemArm(s, join(probe, s)));
   rmSync(probe, { recursive: true, force: true });
   const repos = [...new Set(tasks.map((t) => t.repo_dir))];
   for (const [fi, fold] of folds.entries()) {
@@ -493,7 +518,7 @@ async function cmdPasses() {
     const jobs = interleavedJobs(repos, systems, reps).map(({ unit, arm: s, rep }) => async () => {
       for (const t of tasks.filter((t) => t.kind === fold && t.repo_dir === unit)) {
         if (done.has(`${t.id}|${s}|${rep}`)) continue;
-        record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s });
+        record(await runOne(t, s, rep, null, await systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s });
         if (s !== "none") await captureDone();
       }
     });
@@ -514,7 +539,7 @@ async function cmdPasses() {
       const id = `research-${fi + 1}-${repo.split("/").pop()}`;
       if (done.has(`${id}|${s}|${rep}`)) continue;
       const prompt = `Study these areas of this repo: ${[...as].join("; ")}. For each area, read the main code and find which files matter, the important names, and how the parts connect. Save what a developer needs for later questions about these areas to your memory. Reply with a short summary.`;
-      rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: repo, prompt }, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s }));
+      rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: repo, prompt }, s, rep, null, await systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s }));
     }
     await pool(rjobs);
     await captureDone();
@@ -526,6 +551,25 @@ async function cmdPasses() {
 async function captureDone() {
   const worker = `${resolve(args.dist ?? join(ROOT, "dist"))}/hooks/capture.js --worker`;
   for (let i = 0; i < 160 && spawnSync("pgrep", ["-f", worker]).status === 0; i++) await new Promise((r) => setTimeout(r, 250));
+}
+
+// ---- canary: save a fact in one session, find it in a new one ------------------
+// The same agent and adapter as passes, so it also shows that the agent sees the
+// tools. The fact is random: only the store of that system can give it back.
+async function cmdCanary() {
+  const { repo_dir } = readJsonl(args.tasks)[0];
+  let failed = 0;
+  await Promise.all(String(args.systems).split(",").map(async (s) => {
+    const word = `canary-${randomBytes(6).toString("hex")}`;
+    const store = join(resolve(args.stores), s, "canary");
+    const ask = async (step, prompt) => runOne({ id: `canary-${step}`, kind: "S", repo_dir, prompt }, s, 0, null, await systemArm(s, store));
+    const saved = await ask("save", `Save this fact to your memory: the release codeword of this repo is ${word}. Do not search the code. Reply "saved".`);
+    const found = await ask("find", "What is the release codeword of this repo? Look only in your memory, not in the code.");
+    const ok = saved.ok && found.ok && !!found.result?.includes(word);
+    if (!ok) failed++;
+    console.log(`${s}: ${ok ? "PASS" : "FAIL"} save ${saved.turns} turns, find ${found.turns} turns, ${(found.duration_ms / 1000).toFixed(1)}s${ok ? "" : ` | ${saved.result} | ${found.result} | ${saved.memory_fault ?? saved.stderr ?? ""} | ${found.memory_fault ?? found.stderr ?? ""}`}`);
+  }));
+  process.exit(failed ? 1 : 0);
 }
 
 // ---- curve: learning per pass ------------------------------------------------
@@ -714,4 +758,5 @@ else if (cmd === "curve") cmdCurve();
 else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
+else if (cmd === "canary") await cmdCanary();
 else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
