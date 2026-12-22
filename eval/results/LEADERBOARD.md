@@ -152,7 +152,7 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | show the best captured answer next to the code | +21% [+9, +35] tokens, not used |
 | 15K or 20K characters of code | the hook text limit of Claude Code is 10,000 characters: above it the model sees only a preview |
 | code of the functions that the shown code calls | it replaces better places; only their file and lines are listed |
-| fill the store from old sessions | recall finds rows that are no better than random rows, not merged |
+| fill the store with the old answers of the agent | recall finds rows that are no better than random rows, not merged. The old words of the user are useful, see `backfill` below |
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 | a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
@@ -194,6 +194,48 @@ Four more systems, the same tasks and settings, in the hour after that run. Toke
 claude-mem saved one observation for each task (36). Its observer is off, because it starts more model sessions and writes to the live Claude Code directory: with the observer it saves more, and it costs more.
 
 Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
+
+## Facts that the user tells (Claude Code runner, 2026-12-22)
+
+The code questions above do not show what a memory is for: a decision, a rule or a fact that is not in the code. In `eval/tasks/facts.jsonl` the user tells such a fact in passing in session A, between other things, and nobody asks the agent to save it. Later clean sessions need it: B (first use) and C (second use). In 4 of the 20 areas session B tells a new value, and C needs the new one. 36 graded questions in 60 sessions, flask, express, ripgrep and cobra, 2 repetitions. Each system has its own empty store.
+
+| system | correct | first use | second use | after an update | tokens of all sessions | turns and time of a later question |
+|---|---|---|---|---|---|---|
+| `none` | 2/72 | 0/32 | 2/32 | 0/8 | | 3.0, 8.6 s |
+| `product`, ours as `install` sets it up | 72/72 | 32/32 | 32/32 | 8/8 | -35% [-45, -22] | 1.3, 4.6 s |
+| `product-native`, ours with the auto-memory of Claude Code on | 72/72 | 32/32 | 32/32 | 8/8 | -33% [-42, -21] | 1.2, 4.2 s |
+| `native-default`, auto-memory of Claude Code, no instruction | 58/72 | 25/32 | 26/32 | 7/8 | +35% [+14, +62] | 3.0, 7.2 s |
+| `native`, the same with the instruction to look first and to save | 66/72 | 29/32 | 29/32 | 8/8 | +69% [+44, +99] | 3.9, 11.0 s |
+| `log`, all answers of earlier sessions at the start | 62/72 | 26/32 | 28/32 | 8/8 | +10% [-6, +30] | 2.4, 8.2 s |
+
+This set was used to build the feature, so read the confirmation below. What changed the result:
+
+| build | correct | what was different |
+|---|---|---|
+| the agent decides what to save | 22/36 | it saved something in 13 of 20 sessions; each saved fact was answered right, each other one wrong |
+| the hook saves the words of the user | 33/36 | old and new value both shown as "today": 2 of 4 updates wrong |
+| with date and time, the oldest first | 35/36 | |
+| the new ranking with a limit of 0.75 | 61/72 | the necessary message was at place 1 to 3, but the limit hid 14 of 36 |
+| limit 0.5 and 6 places | 72/72 | |
+
+`product`, `native-default`, `native` and `log` ran in two runs, one hour apart, each against the `none` rows of its own run. The cost is not in the table: the same questions ran several times in one hour, so the prompt cache of the server made `none` too cheap.
+
+## Recall on real prompts (2026-12-22)
+
+Prompts of one developer in 60 days, in English and German, on a copy of the real store. The texts are private, so here are only the numbers. A model labelled each row that a ranking showed: the agent must know it, it helps, or it is of no use. The weights for the entries of the agent were chosen on 200 other prompts. The number of places for the words of the user was chosen on the prompts of this table.
+
+| what the prompt hook shows | places | characters | useful | necessary rows found |
+|---|---|---|---|---|
+| entries of the agent, old ranking (200 prompts) | 4.0 | 3,261 | 30% | 74% |
+| entries of the agent, new ranking | 3.3 | 2,639 | 41% | 94% |
+| words of the user, 4 places (238 prompts) | 3.9 | 1,170 | 28% | 68% |
+| words of the user, 6 places | 5.8 | 1,679 | 25% | 84% |
+
+- What gave the gain for the entries of the agent: the cue in the question form of the embedding model, a cosine weight of 1.2, and no bonus for episodes. With the bonus, episodes had 39% of the places and 8% of them were useful.
+- One vector for each sentence of a message gives no gain (nDCG +0.002 [-0.017, +0.023]), so a message has one vector.
+- The rule that decides if a prompt is about the code, 300 new prompts: words only gave code to 21% of the prompts and found 36% of the ones that need it. The embedding model gives code to 38% and finds 72%, and 53% of the shown code is useful (words only: 47%). No code went to the 104 prompts of the first set that need none.
+- `backfill` on the same 60 days: 1,313 messages and answers from the old sessions. For 80 of 220 later prompts (36%) one of them was something that the agent had to know, for 153 (70%) one was useful.
+- A past task in the words of the user is not done again: 0 of 12 sessions with an old request that is still open in the files did it. Each session answered the question and told the user that the request is still open.
 
 ## Long sessions (Claude Code runner, 2026-12-22)
 

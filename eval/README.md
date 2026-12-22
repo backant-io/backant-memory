@@ -59,6 +59,18 @@ A row has `memory_calls`: the number of calls to the memory of that system. If a
 
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
+## Facts that the user tells
+
+The code questions cannot show what a memory is for: the answer is always in the code. In `eval/tasks/facts.jsonl` (flask, express, ripgrep, cobra: used to build the feature) and `eval/tasks/facts-test.jsonl` (requests, axum: only for confirmation) the user tells a decision, a rule or a fact in passing, and nobody asks the agent to save it. Kind A tells it, B and C are later clean sessions that need it. A task without `gold` is not graded: in some areas B tells a new value. A second model wrote the confirmation set without our code, and a reader with only the repository answered 0 of the 18 questions.
+
+```sh
+EVAL_AGENT=claude EVAL_MODEL=sonnet node eval/run.mjs passes --tasks eval/tasks/facts.jsonl \
+  --systems none,product,native-default --folds A,B,C --reps 2 --no-research --stores /tmp/facts-stores --out /tmp/facts.jsonl
+node eval/run.mjs judge --tasks eval/tasks/facts.jsonl --in /tmp/facts.jsonl
+```
+
+`product` is ours as `install` sets it up (hooks, tools and the text for CLAUDE.md), `product-native` is the same with the auto-memory of Claude Code on, and `native-default` is the auto-memory alone. For the cost use only the first repetition: the prompt cache of the server makes a question that ran before too cheap.
+
 ## Code-change tasks
 
 `eval/tasks/code-change.jsonl` holds tasks that change code: 4 areas (flask, express), folds A, B and C. A task is a bug planted on the pinned commit (`edits`) or a request for a new behavior (`solution` is the reference change). A hidden test (`test`) grades the result. `fix` first proves that each test fails before the change and passes after it.
