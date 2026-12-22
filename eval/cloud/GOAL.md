@@ -49,12 +49,14 @@ Statistics: 3 reps minimum. Give the paired ratio per task, geometric mean and a
 6. Win: commit, push hillclimb/<track>, and add one line to eval/results/<track>/WINS.md. No win: revert the code, commit only the results file.
 7. Next round. Do not stop. If your track is out of ideas, take the next idea from the "Open ideas" list in eval/results/LEADERBOARD.md and say so.
 
-# Known results (2026-12-11, starting point)
+# Known results (2026-12-22)
 
+- The current code of the functions that a prompt is about, added by the prompt hook, removes half of the turns: -35% tokens on DEV with nothing saved. Read "Current best" in eval/results/LEADERBOARD.md first.
+- Saved answers add -5% [-13, +3] to that: not proven. Compare each memory idea with the arm `code`, not only with `none`.
+- The earlier "-14%" (capture and the map wording, one run) is refuted: +14% with 3 repetitions.
 - Agent-driven saving (instruction + MCP tools) costs +28..34% tokens on the first task.
-- Capture by code (Stop hook: question + answer + cited files + files read) with the "map" wording: first task -8%, later passes -19% and -18%, whole run -14% tokens, -9% time, correctness kept (one run, private repos).
-- "Answer from the hit" wording cuts more tokens but loses correct answers.
+- "Answer from the hit" wording cuts more tokens but loses correct answers. The text of an old answer next to the code costs +21% tokens.
 - A long file list (10 files) makes the agent read more: worse.
-- A held-out test on real later questions showed only about -14% (not significant): be skeptical of big gains.
+- One run of 36 tasks has about 10% noise: be skeptical of big gains.
 
 YOUR TRACK

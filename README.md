@@ -28,6 +28,8 @@ You open Claude Code in a repo and three things happen on their own.
 
 **On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age, up to 3 cited files and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
 
+**When your prompt is about code in the repo** the same hook also looks up the functions it is about, reads them from your working tree and puts up to 8 of them next to the hits as `## Current code for this prompt`, with file and lines. Your agent can usually answer or start to edit right from there and you save the turns it would have spent on searching. When your agent starts a subagent, the subagent gets the hits and the code for its own task as well.
+
 **At compaction and at session end** one session summary is written: the prompts, the files touched, the branch and the outcome. It is built from the transcript by plain code and the next session reads it first.
 
 Your agent also has the nine tools below, and the block `install` adds to your global `CLAUDE.md` tells it when to use them: recall before deciding, write after verifying.
@@ -111,6 +113,8 @@ backant-memory forget stm_2026-01-31_1a2b3c4d
 
 Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
 
+The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it.
+
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
 ## Commands
@@ -133,7 +137,7 @@ Every text is checked before it is stored or embedded. Provider keys, JWTs, priv
 2. The `backant-memory` MCP server in `~/.claude.json` over stdio with `alwaysLoad: true`, so every session has the tools loaded from the first turn.
 3. A managed block in `~/.claude/CLAUDE.md` between `backant-memory:start` and `backant-memory:end` markers. Everything outside the markers stays yours.
 4. The skill at `~/.claude/skills/backant-memory/SKILL.md`.
-5. The hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, PreToolUse on the Agent tool (a subagent gets the recall for its own prompt), PreCompact and SessionEnd. Run `install` again after an update: it adds new hooks and replaces the entries of an older path.
+5. The hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, PreToolUse on the Agent tool (a subagent gets the recall and the code for its own prompt), PreCompact and SessionEnd. Run `install` again after an update: it adds new hooks and replaces the entries of an older path.
 
 ## Other agents
 

@@ -98,13 +98,43 @@ Probe `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` booted a fresh VM from `hillclim
 | native | Dropped. No equivalent under this runner. |
 | repo | `git status` was unchanged by the canary. |
 
-## Current best
+## Current best (Claude Code runner, 2026-12-22)
 
-Start point (branch memory-value-eval, 2026-12-11, private repos, 1 run, Claude Code / Anthropic — **not comparable** to the grok runner above): capture hook with files read + map wording. Whole run -14% tokens, -9% time vs no memory; first task -8%, later passes -19% / -18%; correctness 21/36 vs 18/36. Not yet measured on the public DEV set with EVAL_AGENT=grok.
+Runner: `EVAL_AGENT=claude`, `EVAL_MODEL=sonnet`, judge sonnet. Not comparable to the grok runner above. DEV, 36 tasks in 3 passes, a clean session for each task, each store starts empty. All arms run in the same time window. Two runs with 2 repetitions each (builds `58fce3d` and `8c7d3fc`): 144 answers for each arm. Geometric mean of the ratio for each task, 95% bootstrap interval over the tasks.
+
+| arm | tokens | turns | time | cost | correct |
+|---|---|---|---|---|---|
+| `none` | 81.0K | 5.7 | 15.3 s | $0.065 | 74/144 |
+| `code`: the prompt hook only, nothing is saved | -35% [-43, -27] | -50% | -21% [-26, -17] | -30% [-39, -21] | 76/144 |
+| `auto`: the prompt hook and captured answers | -38% [-45, -31] | -52% | -21% [-26, -16] | -29% [-39, -20] | 76/144 |
+
+| tokens per pass | 1 | 2 | 3 |
+|---|---|---|---|
+| `code` against `none` | -47% | -35% | -20% |
+| `auto` against `none` | -48% | -36% | -29% |
+| `auto` against `code`: what the saved answers add | -1% [-17, +15] | -1% [-10, +9] | -11% [-24, +2] |
+
+What makes the difference: a turn sends the full context again, and the hook removes about half of the turns. It adds the current code of up to 8 functions to the prompt (two git calls and BM25, no model, no index).
+
+What is not proven: the gain from saved answers. In passes 2 and 3 it is -6% [-15, +3].
+
+What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
+
+Refuted: the earlier best (capture and the map wording, "-14% tokens", 1 run, private repos) is +14% [+4, +24] tokens on DEV with 3 repetitions. One run of 36 tasks has about 10% noise.
+
+Subagents (12 tasks, one repetition, the main agent must start one): tokens of the subagent -44% [-54, -34], all tokens -29% [-36, -21], time -43%, correct 6/12 against 3/12.
+
+| tried in this round | result |
+|---|---|
+| show the best captured answer next to the code | +21% [+9, +35] tokens, not used |
+| 15K or 20K characters of code | the hook text limit of Claude Code is 10,000 characters: above it the model sees only a preview |
+| code of the functions that the shown code calls | it replaces better places; only their file and lines are listed |
+| fill the store from old sessions | recall finds rows that are no better than random rows, not merged |
+| a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 
 ## Competitor ranking
 
-Not yet measured on the public DEV set with the grok runner.
+Not yet measured with this runner.
 
 ## Open ideas
 

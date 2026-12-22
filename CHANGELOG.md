@@ -13,8 +13,14 @@ Upgrade notes:
 
 Changes:
 
+- The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
+- A PreToolUse hook on the Agent tool gives a subagent the recall and the code for its own prompt.
 - The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get only the handoff brief.
-- A PreToolUse hook on the Agent tool gives a subagent the recall for its own prompt.
+- After a compaction the recall shows rows and code again that the session had seen before.
+- Recall says which cited lines changed since the row was written.
+- Secrets are redacted before a text is stored or embedded. `backant-memory forget <id>` or `forget --match "<text>"` deletes rows for good, also in the store that 0.4.1 shared between repos.
+- `usage` reports the tokens of the automatic recall and how many cited files were then opened.
+- The recall ranking gives the cosine the larger weight (0.6) and leaves function words out of the keyword query.
 - `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
 - Recall on each prompt shows up to 900 characters and 3 cited files per hit.
 - `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings.
