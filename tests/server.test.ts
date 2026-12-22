@@ -51,8 +51,8 @@ describe("buildMemoryServer tool profiles", () => {
     expect(d.listToolNames().length).toBe(names.length);
   });
 
-  // WHY: alwaysLoad puts the core tool list in every context of every session and
-  // subagent, so each character is paid again and again. Say more in the skill, not here.
+  // WHY: a client with no tool search puts the core tool list in every context of every
+  // session, so each character is paid again and again. Say more in the skill, not here.
   it("core tool list stays below 4,500 characters", async () => {
     const s = await srv("core");
     const client = new Client({ name: "size", version: "1" });

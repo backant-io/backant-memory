@@ -92,11 +92,11 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   // serve`, which resolves the repo-scoped store for its own cwd (isolation +
   // kairos sharing). The launchd daemon stays up as the Ollama supervisor and
   // authenticated /digest + HTTP /mcp surface for other agents.
-  // alwaysLoad: with MCP tool search on (the default), a server's tools are
-  // deferred behind ToolSearch unless it opts out. Every session that used
-  // memory in the transcript audit had to ToolSearch for it first — pin it.
+  // No alwaysLoad: the definitions of the nine tools are 2,000 tokens in each model call,
+  // 10% of a short session. The hooks recall and save, so 4 of 10 sessions use a tool at all,
+  // and those load the one they need with ToolSearch.
   mkdirSync(claudeDir, { recursive: true });
-  registerMcpServer({ claudeJsonPath, entry: { type: "stdio", command: binPath, args: ["serve"], alwaysLoad: true } });
+  registerMcpServer({ claudeJsonPath, entry: { type: "stdio", command: binPath, args: ["serve"] } });
   const section = readFileSync(join(assetDir, "claude-md-section.md"), "utf8").trim();
   upsertManagedBlock(
     join(claudeDir, "CLAUDE.md"),

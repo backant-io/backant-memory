@@ -136,11 +136,10 @@ program.command("print-config")
   .option("--client <c>", "claude|cursor|generic", "generic")
   .action((opts) => {
     const paths = resolvePaths();
-    // stdio = core tool profile (9 consolidated tools); alwaysLoad keeps them out
-    // of Claude Code's tool-search deferral. Add `"--tools","full"` to args for
+    // stdio = core tool profile (9 consolidated tools). Add `"--tools","full"` to args for
     // every legacy tool name.
     const stdio = { mcpServers: { "backant-memory": {
-      type: "stdio", command: defaultBinPath(), args: ["serve"], alwaysLoad: true } } };
+      type: "stdio", command: defaultBinPath(), args: ["serve"] } } };
     const http = { mcpServers: { "backant-memory": {
       type: "http", url: `http://127.0.0.1:${paths.port}/mcp`,
       headers: { Authorization: `Bearer ${ensureToken(paths.tokenPath)}` } } } };

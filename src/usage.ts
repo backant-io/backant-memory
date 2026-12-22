@@ -225,7 +225,7 @@ export function renderUsageReport(r: UsageReport, opts: { days?: number } = {}):
   }
   out.push("");
   out.push(`CLI verbs (same store, no MCP round trip): ${CLI_MEMORY_VERBS.map((v) => `backant-memory ${v}`).join(", ")}`);
-  out.push("Note: 'via ToolSearch' counts sessions that had to load the tools before using them (deferred MCP). `backant-memory install` sets alwaysLoad to remove that step.");
+  out.push("Note: 'via ToolSearch' counts sessions that loaded the memory tools when they needed them. This is normal: the definitions stay out of all other sessions.");
   return out.join("\n");
 }
 

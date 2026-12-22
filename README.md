@@ -40,9 +40,13 @@ Your agent also has the nine tools below, and the block `install` adds to your g
 
 ## What you save
 
-How do we know you can trust it: we asked Claude Code the same 78 questions about 8 codebases, once plain and once with backant-memory, and a blind judge graded every answer. With the code from the prompt hook it used 34% fewer tokens, was 20% faster and cost 34% less, and 168 of 282 answers were completely right against 161 of 282 for plain Claude Code. The public questions, the script and the numbers for other memory systems are in [`eval/results/LEADERBOARD.md`](./eval/results/LEADERBOARD.md).
+How do we know you can trust it: we asked Claude Code the same 54 questions about 6 public codebases, two times each, once plain and once with backant-memory installed, and a blind judge graded every answer. With backant-memory it used 30% fewer tokens, needed half as many turns and was 22% faster, and 54 of 108 answers were completely right against 51 of 108 for plain Claude Code. A question you ask for the first time costs 16% less.
 
-You can write your prompts in German, French, Spanish, Italian or Dutch too: with the public questions in German it was 31% fewer tokens and the same number of right answers. These were short questions about code. When the agent had to change code and pass a hidden test it used 22% fewer tokens on 12 tasks, and on a long task it reads a lot more code than 8 functions, so the share you save gets smaller.
+@@FACTS@@
+
+You can write your prompts in German, French, Spanish, Italian or Dutch too: with the public questions in German the code from the prompt hook saved 31% of the tokens with the same number of right answers. These were short questions about code. When the agent had to change code and pass a hidden test it used @@FIX@@ fewer tokens on 12 tasks, and on a long task it reads a lot more code than 8 functions, so the share you save gets smaller.
+
+The questions, the script and the numbers for 8 other memory systems are in [`eval/results/LEADERBOARD.md`](./eval/results/LEADERBOARD.md).
 
 ## How the memory works
 
@@ -150,7 +154,7 @@ What you tell your agent is stored in the same SQLite file on your machine as ev
 ## What install wires up
 
 1. On macOS an always-on service under launchd (`io.backant.memory` on `127.0.0.1:41414`) with a `0600` bearer token file. It keeps Ollama and its model there, answers the hooks on the warm path and serves MCP over HTTP for other agents. It survives sleep, crashes and reboot, and after a reboot `backant-memory status` already reports `service: running; http: healthy`.
-2. The `backant-memory` MCP server in `~/.claude.json` over stdio with `alwaysLoad: true`, so every session has the tools loaded from the first turn.
+2. The `backant-memory` MCP server in `~/.claude.json` over stdio. Claude Code loads one of its nine tools when a session needs it, and all other sessions stay 2,000 tokens smaller in every model call.
 3. A managed block in `~/.claude/CLAUDE.md` between `backant-memory:start` and `backant-memory:end` markers. Everything outside the markers stays yours.
 4. The skill at `~/.claude/skills/backant-memory/SKILL.md`.
 5. The hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, PreToolUse on the Agent tool (a subagent gets the recall and the code for its own prompt), PostToolUse on AskUserQuestion (your answers are saved), PreCompact and SessionEnd. Run `install` again after an update: it adds new hooks and replaces the entries of an older path.

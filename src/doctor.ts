@@ -60,7 +60,7 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   const { dir: claudeDir, json: cj } = claudePaths();
   const mcpEntry = existsSync(cj) ? (JSON.parse(readFileSync(cj, "utf8")).mcpServers ?? {})["backant-memory"] : undefined;
   checks.push(["mcp registered", mcpEntry !== undefined]);
-  checks.push(["mcp alwaysLoad (not deferred behind ToolSearch)", mcpEntry?.alwaysLoad === true]);
+  checks.push(["mcp tools load only when needed (no alwaysLoad: it adds 2,000 tokens to each model call)", mcpEntry !== undefined && !mcpEntry.alwaysLoad]);
   const settingsPath = join(claudeDir, "settings.json");
   checks.push(...hookChecks(existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).hooks : undefined));
   const cmd = join(claudeDir, "CLAUDE.md");

@@ -57,13 +57,13 @@ describe("the settings files of the user", () => {
 });
 
 it("tells the model to save by itself when the hooks are not installed", () => {
-  // WHY: with --no-hook the section said "do not save them again", so nobody saved what the user told.
+  // WHY: with --no-hook the section said "do not save it again", so nobody saved what the user told.
   const section = readFileSync(join(process.cwd(), "assets/claude-md-section.md"), "utf8").trim();
   expect(section).toMatch(/saved automatically/);
   const text = withoutHooks(section);
-  expect(text).not.toMatch(/\*\*[^*]*automatic|do not save them again/i);
+  expect(text).not.toMatch(/\*\*[^*]*automatic|do not save it again|no memory call/i);
   expect(text).toContain("Save the decisions, rules and facts that the user tells you with `memory_write`");
-  expect(text).toMatch(/^#[^]*\*\*Write what you found out yourself/);
+  expect(text).toMatch(/^#[^]*\*\*Save what you found out yourself/);
 });
 
 it("follows CLAUDE_CONFIG_DIR: install, uninstall and the deny rules", async () => {

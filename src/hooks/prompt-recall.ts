@@ -135,7 +135,6 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
   const knowledge = usable.length === 0 ? [] : [
     "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer." + quoted,
     ...lines,
-    "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write / memory_write_episode.",
   ];
   const words = said.length === 0 ? [] : [
     "What the user said in earlier sessions, oldest first. The decisions, rules and facts still apply, and a later one replaces an earlier one. The tasks are from that time: do one only if the user asks for it now.",

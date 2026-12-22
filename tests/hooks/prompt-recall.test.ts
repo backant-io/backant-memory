@@ -104,7 +104,7 @@ describe("formatPromptRecall", () => {
     expect(out).not.toContain("message 5");
   });
 
-  it("renders hits with tier/type/age/id and a reinforce footer; episodes are compacted", () => {
+  it("renders hits with tier/type/age/id; episodes are compacted", () => {
     const out = formatPromptRecall("backant-io/x", [
       hit({}),
       hit({ id: "stm_2026-08-10_ab", tier: "stm", type: "episode", last_reinforced: "2026-08-10T00:00:00Z",
@@ -118,7 +118,9 @@ describe("formatPromptRecall", () => {
     expect(out).not.toContain('"situation"');
     expect(out).toContain("migrating db");
     expect(out).toContain("outcome: failure");
-    expect(out).toContain("memory_reinforce");
+    // WHY: a sentence here asked for a call to memory_reinforce. It moved an entry up by 0.02 and cost
+    // one or two more turns, each with the whole context (11% of the tokens of short code changes).
+    expect(out).not.toMatch(/\bcall\b/);
   });
   it("shows up to 3 cited sources so a hit can be confirmed with one targeted read", () => {
     // WHY: without the cited file the model re-searches the repo to confirm a hit,
