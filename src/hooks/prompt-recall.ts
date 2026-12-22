@@ -10,6 +10,7 @@ import { redact } from "../memory/redact.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
+import { findPlaces, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -25,6 +26,9 @@ import { OllamaClient } from "../ollama/client.js";
  *
  * Register in ~/.claude/settings.json under hooks.UserPromptSubmit (done by
  * `backant-memory install`).
+ *
+ * The same file also runs as a PreToolUse hook on the Agent tool. A subagent gets
+ * no UserPromptSubmit event, so its recall is added to the prompt of the call.
  */
 
 const MIN_PROMPT_CHARS = 12;
@@ -150,7 +154,7 @@ export function filterAlreadyInjected(dir: string, sessionId: string, hits: Reca
   return hits.filter((h) => !seen.has(h.id));
 }
 
-export function rememberInjected(dir: string, sessionId: string, hits: RecallHit[]): void {
+export function rememberInjected(dir: string, sessionId: string, hits: Array<{ id: string }>): void {
   try {
     const seen = readInjected(dir, sessionId);
     for (const h of hits) seen.add(h.id);
@@ -161,6 +165,11 @@ export function rememberInjected(dir: string, sessionId: string, hits: RecallHit
   } catch {
     /* best-effort */
   }
+}
+
+/** After a compaction the model no longer has the rows and the code: let them show again. */
+export function forgetInjected(dir: string, sessionId: string): void {
+  try { unlinkSync(injectedPath(dir, sessionId)); } catch { /* none yet */ }
 }
 
 /** Opportunistic cleanup: session files older than the TTL are removed. */
@@ -180,6 +189,24 @@ interface HookInput {
   session_id?: string;
   cwd?: string;
   prompt?: string;
+  hook_event_name?: string;
+  permission_mode?: string;
+  tool_input?: Record<string, unknown>;
+}
+
+/**
+ * The Agent call to add recall to, or null. In auto mode Claude Code can deny a
+ * call when a hook changed its input after the review, so leave that call as it is.
+ */
+export function agentCall(input: HookInput): (Record<string, unknown> & { prompt: string }) | null {
+  const t = input.tool_input;
+  if (input.permission_mode === "auto" || typeof t?.prompt !== "string") return null;
+  return { ...t, prompt: t.prompt };
+}
+
+/** `updatedInput` replaces the full tool input: keep each field. No permission decision. */
+export function agentOutput(call: { prompt: string }, context: string): object {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...call, prompt: `${call.prompt}\n\n${context}` } } };
 }
 
 function readStdin(): Promise<string> {
@@ -192,27 +219,43 @@ function readStdin(): Promise<string> {
   });
 }
 
-function emit(context: string): void {
-  if (!context) return;
-  process.stdout.write(JSON.stringify({
-    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context },
-  }));
+/** Wait for the write: a pipe holds 64 KB, and the exit after it would cut a long prompt. */
+function emit(output: object): Promise<void> {
+  return new Promise((resolve) => process.stdout.write(JSON.stringify(output), () => resolve()));
 }
 
 if (isHookEntry("prompt-recall")) {
   void (async () => {
-    const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);
+    // Recall can be slow (cold model). The code that is found already must not be lost with it.
+    let late: () => Promise<void> = async () => {};
+    const deadline = setTimeout(() => void late().finally(() => process.exit(0)), HARD_DEADLINE_MS);
     deadline.unref();
     try {
       const input = JSON.parse((await readStdin()) || "{}") as HookInput;
-      const prompt = input.prompt ?? "";
+      const isAgent = input.hook_event_name === "PreToolUse";
+      const call = isAgent ? agentCall(input) : null;
+      const prompt = (isAgent ? call?.prompt : input.prompt) ?? "";
       if (!shouldRecallPrompt(prompt)) process.exit(0);
       const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
       const sessionId = input.session_id ?? "unknown";
       const cue = cueFromPrompt(prompt);
       const paths = resolvePaths();
-      stashPrompt(paths.dbDir, sessionId, cue);
+      if (!call) stashPrompt(paths.dbDir, sessionId, cue);
       const now = new Date();
+      // A subagent starts with an empty context: what the main session saw is new to it.
+      const seen = call ? new Set<string>() : readInjected(paths.dbDir, sessionId);
+
+      const places = await findPlaces(cwd, cue);
+      const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
+        const code = prefetch(cwd, cue, places, hits, seen);
+        // A captured answer already helped to choose the code. Its text would only cost tokens.
+        const shown = hits.filter((h) => !seen.has(h.id) && !(code.text && h.sources?.includes("capture:stop")));
+        const context = [formatPromptRecall(repo, checkStale(cwd, shown), now), code.text].filter(Boolean).join("\n\n");
+        if (!context) return;
+        await emit(call ? agentOutput(call, context) : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } });
+        if (!call) rememberInjected(paths.dbDir, sessionId, [...shown, ...code.ids.map((id) => ({ id }))]);
+      };
+      late = () => send(cwd, []);
 
       let hits: RecallHit[] | null = null;
       let repo = cwd;
@@ -226,19 +269,16 @@ if (isHookEntry("prompt-recall")) {
       } catch { /* daemon down or slow → cold path */ }
 
       if (hits === null) {
-        const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
-        const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
-        const embedder = new Embedder({ client, model: paths.embeddingModel });
-        hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
-        repo = ctx.db.repo || cwd;
+        try {
+          const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
+          const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
+          const embedder = new Embedder({ client, model: paths.embeddingModel });
+          hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
+          repo = ctx.db.repo || cwd;
+        } catch { /* no recall: the code can still help */ }
       }
-
-      const fresh = filterAlreadyInjected(paths.dbDir, sessionId, hits);
-      const context = formatPromptRecall(repo, checkStale(cwd, fresh), now);
-      if (context) {
-        emit(context);
-        rememberInjected(paths.dbDir, sessionId, fresh);
-      }
+      late = async () => {};
+      await send(repo, hits ?? []);
     } catch {
       /* never block a prompt */
     }

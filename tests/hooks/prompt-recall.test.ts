@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  agentCall,
+  agentOutput,
   shouldRecallPrompt,
   cueFromPrompt,
   formatAge,
@@ -135,5 +137,21 @@ describe("per-session injected-id memory", () => {
     expect(second.map((h) => h.id)).toEqual(["c"]);
     // another session is unaffected
     expect(filterAlreadyInjected(dir, "sess-2", [hit({ id: "a" })]).map((h) => h.id)).toEqual(["a"]);
+  });
+});
+
+describe("recall for a subagent (PreToolUse on Agent)", () => {
+  const tool_input = { prompt: "Where is the retry logic?", description: "find retry", subagent_type: "Explore", model: "opus", run_in_background: true };
+  it("adds recall after the prompt, keeps each other field and makes no permission decision", () => {
+    // WHY: updatedInput replaces the full input, so a lost field changes the call.
+    // A permission decision would skip or stop the user's own permission rules.
+    const out = agentOutput(agentCall({ tool_input })!, "RECALL") as { hookSpecificOutput: Record<string, unknown> };
+    expect(out.hookSpecificOutput).toEqual({ hookEventName: "PreToolUse", updatedInput: { ...tool_input, prompt: "Where is the retry logic?\n\nRECALL" } });
+  });
+  it("leaves the call alone in auto mode or without a prompt", () => {
+    // WHY: auto mode can deny a call that a hook changed after the review.
+    expect(agentCall({ permission_mode: "auto", tool_input })).toBeNull();
+    expect(agentCall({ tool_input: { description: "x" } })).toBeNull();
+    expect(agentCall({})).toBeNull();
   });
 });

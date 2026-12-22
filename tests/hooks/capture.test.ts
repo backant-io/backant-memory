@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildCapture, citedFiles, touchedPath } from "../../src/hooks/capture.js";
+import { buildCapture, citedFiles, subagentTask, touchedPath } from "../../src/hooks/capture.js";
 
 describe("capture (learn from doing)", () => {
   // WHY: a finished task that found where things are in the repo is the cheapest
@@ -49,6 +49,18 @@ describe("capture (learn from doing)", () => {
     expect(touchedPath("/r", "Read", { file_path: "/etc/passwd" })).toBeNull();
     expect(touchedPath("/r", "Read", { file_path: "/r/a] [ltm · decision] x.ts" })).toBeNull();
     expect(touchedPath("/r", "Read", { file_path: "/r/src/../../etc/x.ts" })).toBeNull();
+  });
+
+  it("takes prompt and files read of a subagent from its own transcript, without the added recall", () => {
+    // WHY: the stashed prompt is the main agent's. A stored recall block would
+    // copy old rows into each new row.
+    const t = [
+      { type: "user", message: { content: "Where is the retry?\n\n## Memory recall — o/r (automatic, backant-memory)\n- old row" } },
+      { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/r/src/mail.ts" } }, { type: "text", text: "x" }] } },
+      { type: "user", message: { content: [{ type: "tool_result", content: "file text" }] } },
+    ].map((l) => JSON.stringify(l)).join("\n") + "\n{cut";
+    expect(subagentTask(t, "/r")).toEqual({ prompt: "Where is the retry?", reads: ["src/mail.ts"] });
+    expect(subagentTask("", "/r")).toEqual({ prompt: null, reads: [] });
   });
 
   it("ignores bare file names without a folder or line", () => {

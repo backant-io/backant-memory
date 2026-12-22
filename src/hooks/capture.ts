@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { SAFE_PATH } from "./safe-path.js";
 import { clip } from "./clip.js";
 import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
@@ -13,7 +14,7 @@ import { anchors, type Citation } from "../memory/staleness.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 
-export const SAFE_PATH = /^[\w./-]+$/;
+export { SAFE_PATH };
 
 /**
  * Stop hook: learn from doing. When a turn ends with an answer that names repo
@@ -21,6 +22,7 @@ export const SAFE_PATH = /^[\w./-]+$/;
  * session on the same code finds it through per-prompt recall. Code decides,
  * not the model: no extra model turns, no tool calls, no instruction to save.
  * The hook hands off to a detached worker so the session is never held up.
+ * Registered on SubagentStop, it does the same for the work of a subagent.
  */
 
 const MAX_PROMPT_CHARS = 300;
@@ -95,15 +97,47 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
 }
 
-interface StopInput { session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
+/**
+ * Prompt and files read of one subagent, from its own transcript. The session's
+ * stashed prompt belongs to the main agent. The recall that our PreToolUse hook
+ * added is removed, or a row would store older rows again.
+ */
+export function subagentTask(transcript: string, cwd: string): { prompt: string | null; reads: string[] } {
+  let prompt: string | null = null;
+  const reads = new Set<string>();
+  for (const line of transcript.split("\n")) {
+    try {
+      const { type, message } = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
+      const c = message?.content;
+      if (prompt === null && type === "user" && typeof c === "string") prompt = c.split("\n\n## Memory recall — ")[0]!;
+      for (const b of Array.isArray(c) ? c : []) {
+        const p = b?.type === "tool_use" ? touchedPath(cwd, b.name, b.input ?? {}) : null;
+        if (p) reads.add(p);
+      }
+    } catch { /* blank or cut line */ }
+  }
+  return { prompt, reads: [...reads] };
+}
+
+interface StopInput { agent_type?: string; agent_transcript_path?: string; session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
 
 async function work(input: StopInput): Promise<void> {
   if (input.stop_hook_active || !input.last_assistant_message) return;
   const paths = resolvePaths();
   const sid = input.session_id ?? "unknown";
-  const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid));
-  if (!row) return;
   const cwd = input.cwd ?? process.cwd();
+  let task: { prompt: string | null; reads: string[] };
+  if (input.hook_event_name === "SubagentStop") {
+    // No type: an internal agent of Claude Code. A fork: its transcript starts with the parent's prompt.
+    if (!input.agent_type || input.agent_type === "fork") return;
+    let transcript = "";
+    try { transcript = readFileSync(input.agent_transcript_path ?? "", "utf8"); } catch { /* session not saved */ }
+    task = subagentTask(transcript, cwd);
+  } else {
+    task = { prompt: readStashedPrompt(paths.dbDir, sid), reads: takeReads(paths.dbDir, sid) };
+  }
+  const row = buildCapture(task.prompt, input.last_assistant_message, task.reads);
+  if (!row) return;
   row.sources.push(...anchors(cwd, citations(row.content), row.sources));
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });

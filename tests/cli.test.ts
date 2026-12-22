@@ -53,6 +53,10 @@ describe("runInstall", () => {
     expect(hookCmds.length).toBe(1);
     // Mid-session and end-of-session hooks are wired too (once each).
     expect(JSON.stringify(st.hooks.UserPromptSubmit).split("prompt-recall").length).toBe(2);
+    // Subagents get no UserPromptSubmit: recall is wired on the Agent tool, for that tool only.
+    expect(st.hooks.PreToolUse.length).toBe(1);
+    expect(st.hooks.PreToolUse[0].matcher).toBe("Agent|Task");
+    expect(st.hooks.PreToolUse[0].hooks[0].command).toContain("hooks/prompt-recall.js");
     expect(JSON.stringify(st.hooks.PreCompact).split("session-summary").length).toBe(2);
     expect(JSON.stringify(st.hooks.SessionEnd).split("session-summary").length).toBe(2);
     expect(st.hooks.SessionEnd[0].hooks[0].timeout).toBe(20);

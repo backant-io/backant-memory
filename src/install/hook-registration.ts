@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreCompact" | "SessionEnd";
+export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PreCompact" | "SessionEnd";
 
 export interface RegisterHookOptions {
   /** Claude Code hook event to register under. Default: SessionStart. */
@@ -8,6 +8,8 @@ export interface RegisterHookOptions {
   /** Per-hook timeout in seconds. SessionEnd's default budget is 1.5s total, so
    *  hooks that do real work must declare one (Claude Code caps at 60). */
   timeout?: number;
+  /** Tool names the hook runs for (PreToolUse). */
+  matcher?: string;
 }
 
 export function registerHook(settingsPath: string, command: string, opts: RegisterHookOptions = {}): void {
@@ -19,7 +21,7 @@ export function registerHook(settingsPath: string, command: string, opts: Regist
   if (!present) {
     const hook: Record<string, unknown> = { type: "command", command };
     if (opts.timeout !== undefined) hook.timeout = opts.timeout;
-    j.hooks[event].push({ hooks: [hook] });
+    j.hooks[event].push({ ...(opts.matcher ? { matcher: opts.matcher } : {}), hooks: [hook] });
   }
   writeFileSync(settingsPath, JSON.stringify(j, null, 2) + "\n");
 }

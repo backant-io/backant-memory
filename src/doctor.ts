@@ -21,6 +21,7 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   const hooksJson = existsSync(settingsPath) ? JSON.stringify(JSON.parse(readFileSync(settingsPath, "utf8")).hooks ?? {}) : "";
   checks.push(["hook: SessionStart digest", hooksJson.includes("session-start-recall")]);
   checks.push(["hook: UserPromptSubmit auto-recall", hooksJson.includes("hooks/prompt-recall")]);
+  checks.push(["hook: PreToolUse subagent recall", hooksJson.includes('"PreToolUse"') && hooksJson.split("hooks/prompt-recall").length > 2]);
   checks.push(["hook: PreCompact/SessionEnd summary", hooksJson.includes("hooks/session-summary")]);
   const cmd = join(homedir(), ".claude/CLAUDE.md");
   checks.push(["CLAUDE.md block", existsSync(cmd) && readFileSync(cmd, "utf8").includes("backant-memory:start")]);

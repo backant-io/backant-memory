@@ -10,7 +10,8 @@ import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
-import { readLatestSessionSummary, buildLastSessionSection } from "./session-summary.js";
+import { readLatestSessionSummary, buildLastSessionSection, readStdin } from "./session-summary.js";
+import { forgetInjected } from "./prompt-recall.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
 
 /**
@@ -170,6 +171,13 @@ if (isHookEntry("session-start-recall")) {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
     const deadline = setTimeout(() => process.exit(0), 5000);
     deadline.unref();
+    // A compaction removes what the recall gave before: let it show again.
+    try {
+      // A caller that never closes stdin must not hold the digest back.
+      const raw = process.stdin.isTTY ? "" : await Promise.race([readStdin(), new Promise<string>((r) => setTimeout(() => r(""), 300))]);
+      const input = JSON.parse(raw || "{}") as { source?: string; session_id?: string };
+      if (input.source === "compact" && input.session_id) forgetInjected(resolvePaths().dbDir, input.session_id);
+    } catch { /* no hook input */ }
     if (!wantsDigest()) process.exit(0);
 
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();

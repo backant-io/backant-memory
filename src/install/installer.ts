@@ -86,6 +86,8 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
     registerHook(settings, `${process.execPath} ${defaultHookPath()}`);
     // Ambient recall: every prompt is a cue (no model judgment needed).
     registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "UserPromptSubmit" });
+    // A subagent gets no UserPromptSubmit: add the recall to its prompt. "Task" is the old tool name.
+    registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "PreToolUse", matcher: "Agent|Task" });
     // Close the write side: a deterministic session summary at compaction and exit.
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "PreCompact", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
     registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "SessionEnd", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
