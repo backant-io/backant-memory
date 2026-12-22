@@ -15,7 +15,7 @@ Upgrade notes:
 
 Changes:
 
-- What you tell your agent is saved by the prompt hook, word for word: decisions, rules and facts, and your answers to its questions (AskUserQuestion). Before, the agent had to decide to save it, and in our test it saved 13 of 20 facts. A later session gets them back with date and time, in places of their own, and a later message replaces an earlier one. The decay sweep keeps them. `backant-memory said` lists what is saved, `forget <id>` deletes it, and `BACKANT_MEMORY_SAID=off` switches this off. A headless prompt of more than 1,000 characters is not saved, because a program wrote it.
+- What you tell your agent is saved by the prompt hook, word for word: decisions, rules and facts, and your answers to its questions (AskUserQuestion). Before, the agent had to decide to save it, and in our test it saved 13 of 20 facts. A later session gets them back with date and time, in places of their own, and a later message replaces an earlier one. The decay sweep keeps them. `backant-memory said` lists what is saved, `forget <id>` deletes it, and `BACKANT_MEMORY_SAID=off` switches this off. Only what a person types is saved: no headless prompt (`claude -p`, the Agent SDK; `BACKANT_MEMORY_SAID=all` saves these too), no scheduled prompt, no pasted text and no prompt that another hook blocked. A password that a sentence tells becomes `[redacted]`.
 - The list of the nine tools, which each session and subagent loads, is 41% smaller: 7,636 to 4,497 characters. Names and parameters are the same.
 - `memory_graph` propose works without `dream_source_id`. Before, it failed with a database error. `procedure` and `memory_graph` name the fields that a call omits.
 - The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
@@ -33,6 +33,9 @@ Changes:
 - The recall finds more of what a prompt needs: the cue has the question form that the embedding model was trained with, the cosine has the largest weight (1.2), an episode gets no bonus for its surprise weight, function words are not in the keyword query, and a prompt shows only entries above a limit. In 200 real prompts with labelled entries it found 94% of the entries that the agent had to know (before 74%) with 19% fewer characters.
 - `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
 - Recall on each prompt shows up to 900 characters and 3 cited files per hit.
+- The hooks use the memory of the folder where the session started. Before, they followed each `cd` of the agent, also into another repo.
+- A git that does not answer in time gives an error. Before, the text went to the store of another place.
+- The store file is readable only for your user account.
 - `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings. It refuses a window smaller than two times the fixed part of your newest sessions.
 - `doctor` shows the fixed part (first call, number and tokens of the tools) and warns when it is more than half of the window.
 - When the tools fill the context and a session compacts again after less than 20 calls, one message tells you. The model does not see it.

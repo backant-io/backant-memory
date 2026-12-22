@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cut } from "../hooks/clip.js";
 import { DEFAULT_EMBEDDING_MODEL, resolvePaths } from "../paths.js";
 import type { Embedder } from "../ollama/embeddings.js";
@@ -5,13 +6,16 @@ import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.
 import { writeStm } from "../tools/memory/write-stm.js";
 import type { MemoryDb } from "./libsql-db.js";
 import { isAgentOrder, noTags } from "./neutralize.js";
-import { redact } from "./redact.js";
+import { redactSpoken } from "./redact.js";
 
-const MAX_CHARS = 1200;
-/** A longer prompt in a session with no person comes from a program. */
-const MAX_HEADLESS_CHARS = 1000;
+/** A prompt shows not more of a row than this. */
+const MAX_CHARS = 900;
+/** The search for tags is slow in a text with thousands of them. */
+const MAX_READ = 50_000;
 const MIN_WORDS = 5;
 const MIN_WORDS_NO_RULE = 12;
+/** "Always use pnpm." */
+const MIN_WORDS_ALWAYS = 3;
 
 const MAX_SAID = 6;
 /**
@@ -28,8 +32,14 @@ const NOT_FOR_PROMPTS = ["user_said", "session_summary", "handoff_brief", "task_
 /** Words of a decision, a rule or a reason, in English and German. For other languages the length decides. */
 const RULE = /\b(?:should(?:n'?t)?|must|needs? to|ha(?:s|ve) to|always|never|only|don'?t|do not|no need|instead|because|since|rather|prefer|wants?|goal|rule|every|from now on|we|our|not allowed|soll(?:en|te|ten)?|muss|müssen|immer|nie|niemals|nur|keine?[nrms]?|weil|wir|unsere?[nrms]?)\b/i;
 
-/** Code, tags and what stands in them (a pasted text, a report of the client) are not words of the user. */
-const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1>/gi;
+const ALWAYS = /\b(?:always|never|immer|nie|niemals)\b/i;
+
+/** A text that the user pasted. Its end tag has the id too: `</pasted_content id="2984">`. */
+const PASTED = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)/gi;
+/** Code, tags and what stands in them (a report of the client) are not words of the user. */
+const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\b[^>]*>/gi;
+/** Chinese, Japanese and Thai have no spaces between words. */
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /**
  * What the user tells in a prompt that can stay true after its task ("we deploy until Thursday
@@ -39,17 +49,20 @@ const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1>/gi;
  * In 600 real prompts of one developer 25% had such a statement. This rule finds 9 of 10 of them
  * and takes 54% of all prompts. The others cost little: a row shows only next to a similar prompt.
  */
-export function lastingStatement(prompt: string, headless = false): string | null {
-  if (headless && prompt.length > MAX_HEADLESS_CHARS) return null;
-  const all = prompt.replace(NOT_OWN, " ").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+export function lastingStatement(prompt: string): string | null {
+  const own = redactSpoken(cut(prompt.replace(PASTED, " "), MAX_READ).replace(NOT_OWN, " "));
+  const all = own.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/).map((s) => s.trim()).filter(Boolean);
   const lasting = all.filter((s) => {
-    const words = s.split(/\s+/).length;
-    return !s.endsWith("?") && (words >= MIN_WORDS_NO_RULE || (words >= MIN_WORDS && RULE.test(s)));
+    if (/[?？]$/.test(s)) return false;
+    const words = [...WORDS.segment(s)].filter((w) => w.isWordLike).length;
+    return words >= (RULE.test(s) ? (ALWAYS.test(s) ? MIN_WORDS_ALWAYS : MIN_WORDS) : MIN_WORDS_NO_RULE);
   });
   // A text that the user pasted can hold an order for an agent. It must not come back as a rule of the user.
-  if (!lasting.length || isAgentOrder(prompt)) return null;
+  if (!lasting.length || isAgentOrder(own)) return null;
   const text = all.join(" ");
-  return text.length <= MAX_CHARS ? text : cut(lasting.join(" "), MAX_CHARS);
+  if (text.length <= MAX_CHARS) return text;
+  // The rules first: the rule can be the last sentence of a long text.
+  return cut([...lasting.filter((s) => RULE.test(s)), ...lasting.filter((s) => !RULE.test(s))].join(" "), MAX_CHARS);
 }
 
 /**
@@ -62,8 +75,10 @@ export function answersOf(response: unknown): string[] {
   return Object.entries(answers ?? {}).flatMap(([question, answer]) => {
     if (typeof answer !== "string" || !answer.trim()) return [];
     const notes = annotations?.[question]?.notes;
-    const text = `Question of the agent: ${question} Answer: ${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`;
-    return isAgentOrder(text) ? [] : [cut(redact(noTags(text)), MAX_CHARS)];
+    const [asked, told] = [question, `${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`].map((s) => redactSpoken(noTags(s)));
+    // A long question must not push out the answer.
+    const text = `Question of the agent: ${cut(asked!, MAX_CHARS / 3)} Answer: ${told}`;
+    return isAgentOrder(`${asked} ${told}`) ? [] : [cut(text, MAX_CHARS)];
   });
 }
 
@@ -73,18 +88,28 @@ export function answersOf(response: unknown): string[] {
  */
 export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
   const { cue, k } = deps.input;
+  // Both searches have the same cue: one call to the model.
+  let vector: Promise<Float32Array> | undefined;
+  const embedder = { embed: (text: string) => (vector ??= deps.embedder.embed(text)) } as Embedder;
   const limit = (min: number) => (resolvePaths().embeddingModel === DEFAULT_EMBEDDING_MODEL ? min : undefined);
   const found = await Promise.allSettled([
-    recall({ ...deps, input: { cue, k, not_types: NOT_FOR_PROMPTS, min_score: limit(MIN_SCORE) } }),
-    recall({ ...deps, input: { cue, k: MAX_SAID, types: ["user_said"], min_score: limit(MIN_SCORE_SAID) } }),
+    recall({ ...deps, embedder, input: { cue, k, not_types: NOT_FOR_PROMPTS, min_score: limit(MIN_SCORE) } }),
+    recall({ ...deps, embedder, input: { cue, k: MAX_SAID, types: ["user_said"], min_score: limit(MIN_SCORE_SAID) } }),
   ]);
   if (found.every((r) => r.status === "rejected")) throw (found[0] as PromiseRejectedResult).reason;
   return found.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
 }
 
-/** A sentence that the user says in each session is one row, with the time of the last one. */
-export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit"): Promise<{ id: string; isNew: boolean }> {
-  const same = await db.get<{ id: string }>("SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ? AND valid_to IS NULL", [db.repo, text]);
+/** `forget` leaves this key, not the text: an old session must not bring back what the user deleted. */
+export const forgottenKey = (repo: string, text: string): string => `forgotten:${createHash("sha256").update(`${repo}\n${text}`).digest("hex")}`;
+
+/**
+ * A sentence that the user says in each session is one row, with the time of the last one.
+ * `old`: the text comes from an old session. What was forgotten or replaced after it stays away.
+ */
+export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit", old = false): Promise<{ id: string; isNew: boolean }> {
+  const same = await db.get<{ id: string }>(`SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ?${old ? "" : " AND valid_to IS NULL"}`, [db.repo, text]);
+  if (old && !same && (await db.get("SELECT key FROM memory_meta WHERE key = ?", [forgottenKey(db.repo, text)]))) return { id: "", isNew: false };
   // "retained": the sweep of an older version (backant-kairos has one) deletes no row with this tag.
   if (!same) return { id: (await writeStm({ db, embedder, fromUser: true, input: { type: "user_said", content: text, sources: [source, "retained"] }, now })).id, isNew: true };
   const at = now().toISOString();

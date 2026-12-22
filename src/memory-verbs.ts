@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { resolvePaths } from "./paths.js";
 import { buildMemoryContext } from "./memory/context.js";
 import { openMemoryDb, type MemoryDb } from "./memory/libsql-db.js";
+import { forgottenKey } from "./memory/statements.js";
 import { deriveIdentity, readOrigin, SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
 import { copyRows, giveRows, newId, oldId, oldLocalRows, type OldRow } from "./memory/local-rows.js";
 import { Embedder } from "./ollama/embeddings.js";
@@ -324,6 +325,8 @@ async function purge(store: CliStore, opts: ForgetOptions): Promise<Forgotten> {
   }
   if (opts.match && !opts.yes) return { ids, other_rows, deleted: false };
 
+  const said = ids.length ? await db.all<{ repo: string; content: string }>(`SELECT repo, content FROM memory WHERE type = 'user_said' AND id IN (${ids.map(() => "?").join(",")})`, ids) : [];
+
   // Also when no row was found: the cache and the FTS segments can hold copies of
   // a row that went before, and this is what a second run is for.
   // Without secure_delete the text stays in free pages of the file. It belongs
@@ -340,6 +343,7 @@ async function purge(store: CliStore, opts: ForgetOptions): Promise<Forgotten> {
       { sql: "DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?", args: [id, id] },
     ]),
     ...clean,
+    ...said.map((r) => ({ sql: "INSERT OR REPLACE INTO memory_meta (key, value) VALUES (?, '1')", args: [forgottenKey(r.repo, r.content)] })),
     { sql: "DELETE FROM recall_cache" }, // holds copies of the content
     { sql: "INSERT INTO memory_fts(memory_fts) VALUES ('optimize')" }, // drops the terms of deleted rows
   ]).catch((err: Error) => {

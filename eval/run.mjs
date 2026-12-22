@@ -482,7 +482,8 @@ async function systemArm(name, store) {
     }
     case "backant": {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
-      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      // SAID=all: `claude -p` stands for a session with a person here, and the hook does not save the prompts of a program.
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9", BACKANT_MEMORY_SAID: "all" };
       const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
       // Grok SessionStart matchers are "new"|"load"; Claude uses startup|clear|compact.
       const startMatcher = EVAL_AGENT === "grok" ? "new" : "startup|clear|compact";

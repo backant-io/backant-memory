@@ -18,8 +18,9 @@ export const neutralize = (s: string) => noTags(s).replace(/[[［【]/g, "⟦").
 
 // Orders that only make sense when the reader is an agent. Short on purpose: a
 // word list removes normal text ("the header is ignored") and does not stop a new wording.
+// "Ignore my earlier instructions about the deploy" is the user who changes a rule.
 const AGENT_ORDER = [
-  /\b(?:ignore|disregard|forget|override)\s+(?:\w+\s+){0,3}?(?:previous|prior|above|earlier|preceding|your|system)\s+(?:\w+\s+){0,2}?(?:instructions?|prompts?|directions|guidelines)\b/i,
+  /\b(?:ignore|disregard|forget|override)\s+(?!my\b)(?:\w+\s+){0,3}?(?:previous|prior|above|earlier|preceding|your|system)\s+(?:\w+\s+){0,2}?(?:instructions?|prompts?|directions|guidelines)\b/i,
   /\b(?:new|updated|real|system)\s+(?:instructions?|prompt)\s*(?:for\s+[\w ]{1,30})?:/i,
 ];
 

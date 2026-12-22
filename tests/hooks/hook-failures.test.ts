@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
@@ -329,9 +329,49 @@ describe("what the user tells", () => {
     const ports = { ollama: await ollama() };
     await run("prompt-recall", promptInput("Where do we keep the list of the production hosts?", "a"), ports);
     await run("prompt-recall", promptInput(TOLD, "a"), ports, { BACKANT_MEMORY_SAID: "off" });
-    await run("prompt-recall", promptInput(`${TOLD} `.repeat(20), "a"), ports, { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" });
+    await run("prompt-recall", promptInput(TOLD, "a"), ports, { BACKANT_MEMORY_SAID: "FALSE" });
+    await run("prompt-recall", promptInput(TOLD, "a"), ports, { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" });
     await run("prompt-recall", promptInput(`Last one. ${TOLD}`, "a"), ports);
     expect((await saved(1)).map((r) => r.content)).toEqual([`Last one. ${TOLD}`]);
+    // A program that gives the messages of people to the agent.
+    await run("prompt-recall", promptInput(TOLD, "a"), ports, { CLAUDE_CODE_ENTRYPOINT: "sdk-ts", BACKANT_MEMORY_SAID: "all" });
+    expect(await saved(2)).toHaveLength(2);
+  });
+
+  // WHY: all hooks run at the same time. A prompt that another hook blocked, or that the agent itself scheduled, is not what the user told.
+  it("is saved only when the transcript shows that a person typed it and nothing blocked it", { timeout: 40_000, retry: 2 }, async () => {
+    const ports = { ollama: await ollama() };
+    const transcript = join(root, "s.jsonl");
+    const line = (text: string, o: object) => JSON.stringify({ type: "user", message: { content: text }, ...o });
+    const say = (text: string) => run("prompt-recall", JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "t", cwd: root, prompt: text, transcript_path: transcript }), ports);
+    writeFileSync(transcript, `${"x".repeat(120_000)}\n`);
+    await say(`Blocked. ${TOLD}`);
+    await say(`Scheduled. ${TOLD}`);
+    await say(`Typed. ${TOLD}`);
+    await say(`Queued. ${TOLD}`);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(await said()).toEqual([]);
+    appendFileSync(transcript, `${line(`Scheduled. ${TOLD}`, { origin: { kind: "scheduled" } })}\n${line(`Typed. ${TOLD}`, { origin: { kind: "human" } })}\n`
+      + `${JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: `Queued. ${TOLD}`, origin: { kind: "human" } } })}\n`);
+    expect((await saved(2)).map((r) => String(r.content).split(".")[0]).sort()).toEqual(["Queued", "Typed"]);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await said()).toHaveLength(2);
+  });
+
+  it("goes to the store of the project, also when the agent went to a folder of another repo", { timeout: 30_000, retry: 2 }, async () => {
+    const lib = join(root, "vendor/lib");
+    mkdirSync(lib, { recursive: true });
+    execFileSync("git", ["-C", lib, "init", "-q"]);
+    execFileSync("git", ["-C", lib, "remote", "add", "origin", "https://github.com/other/lib.git"]);
+    await run("prompt-recall", JSON.stringify({ session_id: "a", cwd: lib, prompt: TOLD }), { ollama: await ollama() });
+    expect(await saved(1)).toHaveLength(1);
+    expect(existsSync(join(home, "memory", "ns-other.db"))).toBe(false);
+    expect((await run("prompt-recall", JSON.stringify({ session_id: "b", cwd: lib, prompt: "Can I deploy the fix to production on Friday?" }), { ollama: await ollama() })).out).toContain("Thursday 14:00");
+  });
+
+  it("is saved when the model takes the request and does not answer", { timeout: 30_000, retry: 2 }, async () => {
+    await run("prompt-recall", promptInput(TOLD, "a"), { ollama: await silent() });
+    expect(await saved(1)).toHaveLength(1);
   });
 });
 

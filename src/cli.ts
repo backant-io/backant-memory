@@ -113,7 +113,8 @@ program.command("backfill")
     const repos = Object.entries(r.repos).sort((a, b) => b[1].found - a[1].found);
     for (const [repo, n] of repos) console.log(`${String(opts.write ? n.saved : n.found).padStart(6)}  ${repo}`);
     const sum = (k: "found" | "saved") => repos.reduce((a, [, n]) => a + n[k], 0);
-    if (r.gone) console.log(`${String(r.gone).padStart(6)}  in folders that are not there now (left out)`);
+    if (r.gone) console.log(`${String(r.gone).padStart(6)}  left out: the folder is not there now, or its store did not open`);
+    for (const e of r.errors) console.error(`left out: ${e}`);
     console.log(opts.write ? `saved ${sum("saved")} of ${sum("found")} messages; the others were there already` : `${sum("found")} messages in ${r.sessions} sessions. Nothing was saved: use --write to save them`);
   });
 

@@ -1,4 +1,4 @@
-import { isHookEntry } from "./is-entry.js";
+import { isHookEntry, projectDir } from "./is-entry.js";
 import { cut } from "./clip.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -340,7 +340,7 @@ async function work(input: HookInput): Promise<void> {
   const lines = await readLines(input.transcript_path);
   const summary = summarizeTranscript(lines, { sessionId: input.session_id, reason: input.reason ?? input.hook_event_name ?? "unknown" });
   if (!summary) return;
-  const cwd = input.cwd ?? summary.cwd ?? process.cwd();
+  const cwd = projectDir(summary.cwd ?? input.cwd);
   const paths = resolvePaths();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const client = new OllamaClient({ baseUrl: paths.ollamaUrl });

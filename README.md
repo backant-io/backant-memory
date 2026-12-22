@@ -30,7 +30,7 @@ You open Claude Code in a repo and these things happen on their own.
 
 **On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age, up to 3 cited files and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
 
-**When you tell it something** that is still true after the task, like a decision, a rule or a fact about production, the hook saves your words as they are. The next session gets them back as `What the user said in earlier sessions` when your prompt is about the same thing. Your answers to the questions your agent asks are saved together with the question. When you change your mind you just say so, every message shows its date and the later one counts.
+**When you tell it something** that is still true after the task, like a decision, a rule or a fact about production, the hook saves your words as they are. The next session gets them back as `What the user said in earlier sessions` when your prompt is about the same thing. Your answers to the questions your agent asks are saved together with the question. When you change your mind you just say so, every message shows its date and the later one counts. This is for the prompts you type yourself, so the prompts of `claude -p`, of a scheduled run and of another agent stay out.
 
 **When your prompt is about code in the repo** the same hook also looks up the functions it is about, reads them from your working tree and puts up to 8 of them next to the hits as `## Current code for this prompt`, with file and lines. Your agent can usually answer or start to edit right from there and you save the turns it would have spent on searching. When your agent starts a subagent, the subagent gets the hits and the code for its own task as well.
 
@@ -124,11 +124,11 @@ backant-memory forget stm_2026-01-31_1a2b3c4d
 
 ## Secrets
 
-Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
+Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. In your own messages it also reads the sentence, so in "the password for staging is ..." the password becomes `[redacted]` as well. The check knows shapes, so a secret with no known prefix and no word like password, login or key around it stays.
 
 The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`. A hook only sees the rules in your settings files, so for a session with rules on the command line (`--disallowedTools` or `--settings`) set `BACKANT_MEMORY_CODE=off` and you get the recall only.
 
-What you tell your agent is stored in the same SQLite file on your machine as everything else. `backant-memory said` lists what is saved for the repo you are in, newest first. Pasted text between tags and code blocks stay out of it, and so does a message with an order for an agent in it, because you probably pasted that from somewhere.
+What you tell your agent is stored in the same SQLite file on your machine as everything else, and only your user account can read the file. `backant-memory said` lists what is saved for the repo you are in, newest first. Pasted text between tags and code blocks stay out of it, and so does a message with an order for an agent in it, because you probably pasted that from somewhere.
 
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
@@ -178,7 +178,7 @@ Everything is optional and read from the environment.
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
 | `BACKANT_MEMORY_TOOLS` | `core` for stdio, `full` for http | tool profile |
 | `BACKANT_MEMORY_CODE` | `on` | `off` leaves the current code out of the prompt and keeps the recall; in a repository with a few hundred MB of source the hook pauses the code for a day by itself after two slow searches |
-| `BACKANT_MEMORY_SAID` | `on` | `off` stops saving what you say; what is stored already still comes back |
+| `BACKANT_MEMORY_SAID` | `on` | saves what you type in a session; `off` stops it and what is stored already still comes back; `all` also saves the prompts of `claude -p` and of apps built on the Agent SDK, for an app where a person types |
 | `BACKANT_MEMORY_DB` | unset | `serve` only: pin one store file and skip repo resolution |
 
 A store remembers the embedding model it was built with and refuses a different one, so vector recall stays consistent across devices. Embeddings are computed on your machine through Ollama and the store is a SQLite file under your home directory.
