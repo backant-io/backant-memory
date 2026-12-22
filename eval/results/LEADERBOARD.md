@@ -161,6 +161,26 @@ Why the agent-driven systems cost more: each memory call is one more turn with t
 
 What saved answers add to our hook, all runs together (5 repetitions on DEV and 2 on two private repos, 60 tasks): -4% [-10, +2] tokens. Pass 2 +4% [-4, +15], pass 3 -10% [-19, -1]. Not proven.
 
+## Long sessions (Claude Code runner, 2026-12-22)
+
+`chain`: flask, express and ripgrep, one session for each repo, 55 steps for each arm, 27 graded questions, 1 repetition. `+w200000` sets the compact window of Claude Code to 200,000 tokens. The tokens include the compaction calls (estimate). One repetition cannot show a small difference in correct answers.
+
+| arm | tokens | time | cost | correct | seconds for each compaction |
+|---|---|---|---|---|---|
+| `none` | 23.7M | 484 s | $6.05 | 12/27 | |
+| `none+w200000` | -50% | +21% | -8% | 13/27 | 20.3 (4 times) |
+| `auto+w200000` | -54% | -1% | -16% | 11/27 | 4.1 (4 times) |
+| `none+w100000` | -68% | +68% | +1% | 13/27 | 16.8 (19 times) |
+| `auto+w100000` | -70% | +10% | -11% | 9/27 | 4.3 (18 times) |
+
+These runs used a text for the summary call that asks for 250 words. The product uses a longer text now, because a real session has rules and open tasks that must stay. Test with 60 facts in one session, 4 runs for each text:
+
+| text for the summary call | facts kept | seconds | summary tokens | cost of one compaction |
+|---|---|---|---|---|
+| none (default of Claude Code) | 60 of 60 | 22.9 | 2892 | $0.066 |
+| 250 words | 59 to 60 | 7.5 | 955 | $0.036 |
+| the product text | 60 of 60 | 14.0 | 1858 | $0.047 |
+
 ## Open ideas
 
 - Short area map (2-4 files with roles), not a long file list.
