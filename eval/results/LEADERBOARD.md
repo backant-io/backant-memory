@@ -253,16 +253,38 @@ This set was used to build the feature, so read the confirmation below. What cha
 
 `product`, `native-default`, `native` and `log` ran in two runs, one hour apart, each against the `none` rows of its own run. The cost is not in the table: the same questions ran several times in one hour, so the prompt cache of the server made `none` too cheap.
 
+### First confirmation: lower, with two causes
+
+`eval/tasks/facts-test.jsonl` (requests, axum, 18 graded questions): another model wrote it without our code. One run with the frozen build `8d98d7c`, 2 repetitions, 420 runs, no failed run.
+
+| system | correct | first use | second use | after an update | tokens of all sessions | turns and time of a later question |
+|---|---|---|---|---|---|---|
+| `none` | 0/36 | 0/16 | 0/16 | 0/4 | | 3.4, 12.4 s |
+| `product` | 30/36 | 14/16 | 14/16 | 2/4 | -30% [-42, -17] | 1.7, 6.3 s |
+| `product-native` | 30/36 | 14/16 | 14/16 | 2/4 | -23% [-35, -9] | 1.8, 5.6 s |
+| `native-default` | 27/36 | 12/16 | 11/16 | 4/4 | +9% [-10, +35] | 3.1, 8.0 s |
+| `log` | 32/36 | 14/16 | 14/16 | 4/4 | -17% [-33, +5] | 2.0, 8.2 s |
+| `native` | 33/36 | 15/16 | 14/16 | 4/4 | +59% [+33, +97] | 4.6, 11.0 s |
+| `kg`, MCP knowledge graph with an instruction | 24/36 | 11/16 | 9/16 | 4/4 | +123% [+89, +170] | 6.2, 11.8 s |
+
+So the set that built the feature showed too much (72/72), and `log` and `native` had more right answers here. Two causes, the same in both repetitions:
+
+1. A short fact with no word of a rule was not saved: "fyi live pods are capped at 300 open files, sockets included" has 10 words, and the limit was 12. Now 8 words are sufficient, or 5 with a verb such as "is" or "has". In 600 labelled real prompts this finds 99% of the lasting statements (before 93%) and saves 65% of all prompts (before 57%).
+2. Only the old value was shown. The question about the coordinates found "geocoder, 90 calls a minute" at place 1, but "new terms from the map provider, 24 lookups" was behind place 6, so the answer was wrong in 4 of 4 runs. Now the two best matches bring their nearest later message (cosine 0.55 or more, no question in it). In 6 of 6 update pairs the new value is the nearest later message. It takes 1 ms.
+
+With both repairs this set gives 36/36 and the first set 72/72 (`013780c`). Both sets are known now, so this proves only that the repairs work.
+
 ## Recall on real prompts (2026-12-22)
 
-Prompts of one developer in 60 days, in English and German, on a copy of the real store. The texts are private, so here are only the numbers. A model labelled each row that a ranking showed: the agent must know it, it helps, or it is of no use. The weights for the entries of the agent were chosen on 200 other prompts. The number of places for the words of the user was chosen on the prompts of this table.
+Prompts of one developer in 60 days, in English and German, on a copy of the real store. The texts are private, so here are only the numbers. A model labelled each row that a ranking showed: the agent must know it, it helps, or it is of no use. The weights for the entries of the agent were chosen on 200 other prompts. The number of places for the words of the user was chosen on the prompts of this table. The place of a message is its place in the complete list of the repo (an earlier table had 84% for 6 places, because it counted only the labelled rows).
 
 | what the prompt hook shows | places | characters | useful | necessary rows found |
 |---|---|---|---|---|
 | entries of the agent, old ranking (200 prompts) | 4.0 | 3,261 | 30% | 74% |
 | entries of the agent, new ranking | 3.3 | 2,639 | 41% | 94% |
-| words of the user, 4 places (238 prompts) | 3.9 | 1,170 | 28% | 68% |
-| words of the user, 6 places | 5.8 | 1,679 | 25% | 84% |
+| words of the user, 6 places (450 prompts, 213 necessary messages) | 5.9 | 1,625 | 25% | 80% |
+| words of the user, 6 places and the later message of the two best (the product) | 6.9 | 1,820 | | 82% |
+| words of the user, 8 places and the later message | 8.4 | 2,175 | | 86% |
 
 - What gave the gain for the entries of the agent: the cue in the question form of the embedding model, a cosine weight of 1.2, and no bonus for episodes. With the bonus, episodes had 39% of the places and 8% of them were useful.
 - One vector for each sentence of a message gives no gain (nDCG +0.002 [-0.017, +0.023]), so a message has one vector.
