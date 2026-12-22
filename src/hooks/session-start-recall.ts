@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { clip } from "./clip.js";
 import { readFileSync } from "node:fs";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -59,7 +60,6 @@ const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task
 
 const DIGEST_MAX_ROWS = 6;
 const DIGEST_MAX_CHARS = 300;
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
   hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type));

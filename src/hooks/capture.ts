@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { clip } from "./clip.js";
 import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -33,8 +34,6 @@ const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|js
 export function neutralize(s: string): string {
   return s.replace(/</g, "‹").replace(/>/g, "›").replace(/\[/g, "⟦").replace(/\]/g, "⟧").replace(/\s+/g, " ").trim();
 }
-
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 /** File paths an answer cites, in order, deduplicated by path. */
 export function citedFiles(answer: string): string[] {

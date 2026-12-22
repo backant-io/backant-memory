@@ -6,7 +6,7 @@ import { ensureToken } from "../daemon/token.js";
 import { installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
 import { upsertManagedBlock, removeManagedBlock } from "./claude-md.js";
-import { registerHook, unregisterHook, setCompactWindow } from "./hook-registration.js";
+import { registerHook, unregisterHook, assertCompactWindow, setCompactWindow } from "./hook-registration.js";
 import { installSkill } from "./skill-install.js";
 
 export interface InstallOptions {
@@ -49,6 +49,8 @@ export const defaultCliPath = () => join(bundleDir, "cli.js");
 export const defaultBinPath = () => join(bundleDir, "../bin/backant-memory.js");
 
 export async function runInstall(o: InstallOptions = {}): Promise<InstallReport> {
+  // A wrong value must stop the install before it changes a file.
+  if (o.compactWindow !== undefined) assertCompactWindow(o.compactWindow);
   const home = o.home ?? join(homedir(), ".claude/kairos");
   const claudeDir = o.claudeDir ?? join(homedir(), ".claude");
   const claudeJsonPath = o.claudeJsonPath ?? join(homedir(), ".claude.json");

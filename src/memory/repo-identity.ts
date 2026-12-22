@@ -21,8 +21,8 @@ export function parseOriginUrl(url: string): Omit<RepoIdentity, "isLocalOnly"> |
     .trim()
     .replace(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?github\.com\//, "")
     .replace(/^git@github\.com:/, "")
-    .replace(/\.git$/, "")
-    .replace(/\/$/, "");
+    .replace(/\/$/, "")
+    .replace(/\.git$/, "");
   const m = cleaned.match(/^([^/]+)\/([^/]+)$/);
   if (!m) return null;
   const owner = m[1];

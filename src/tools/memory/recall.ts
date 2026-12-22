@@ -173,6 +173,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     tier,
     types,
     repo: deps.input.cross_repo ? "*" : repo,
+    k,
   });
   const currentSeq = await currentMemorySeq(deps.db);
   // Diagnostics (bypassCache) skip the cache READ so the full ranking is

@@ -24,9 +24,9 @@ You need Node 20 or newer and Docker. Docker is only there to run Ollama, which 
 
 You open Claude Code in a repo and three things happen on their own.
 
-**At session start** your agent gets a digest: the handoff brief if an epic is in flight, the summary of the last session under "Last session - resume here", and a recall of the durable knowledge for this repo.
+**At session start** your agent gets a digest: the handoff brief if an epic is in flight, the summary of the last session under "Last session - resume here", and up to 6 short rows of the durable knowledge for this repo. Headless sessions (`claude -p` and the Agent SDK) get no digest, only the recall on each prompt.
 
-**On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
+**On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age, up to 3 cited files and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
 
 **At compaction and at session end** one session summary is written: the prompts, the files touched, the branch and the outcome. It is built from the transcript by plain code and the next session reads it first.
 
@@ -34,7 +34,7 @@ Your agent also has the nine tools below, and the block `install` adds to your g
 
 ## How the memory works
 
-Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically and a checkout with no origin gets a local-only store.
+Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically and a checkout without a github.com origin uses one local-only store that all such checkouts on the machine share.
 
 ### Two tiers
 
@@ -106,7 +106,7 @@ backant-memory episode --situation "..." --action "..." \
 
 | Command | What it does |
 |---|---|
-| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks |
+| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more) sets `autoCompactWindow` in `~/.claude/settings.json` |
 | `backant-memory status` | launchd state and `/healthz` in one line |
 | `backant-memory doctor` | every install check, pass or fail per item; `--verify-restart` kills the daemon and proves launchd brings it back |
 | `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns |
@@ -141,7 +141,7 @@ Everything is optional and read from the environment.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `BACKANT_MEMORY_HOME` | `~/.claude/kairos` | data home, shared with backant-kairos; the hooks honour it too |
+| `BACKANT_MEMORY_HOME` | `~/.claude/kairos` | data home, shared with backant-kairos; `serve`, the shell verbs and the hooks honour it, `install` and its launchd service use the default |
 | `BACKANT_MEMORY_PORT` | `41414` | daemon port |
 | `BACKANT_MEMORY_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama; falls back to `KAIROS_OLLAMA_URL` |
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
@@ -156,7 +156,7 @@ A store remembers the embedding model it was built with and refuses a different 
 backant-memory uninstall
 ```
 
-Boots the service out, removes the plist and strips only the content inside its own markers and keys, and your memories and the skill directory stay.
+Boots the service out, removes the plist and strips only the content inside its own markers and keys, and your memories, the skill directory and `autoCompactWindow` stay.
 
 ## Shared with kairos
 

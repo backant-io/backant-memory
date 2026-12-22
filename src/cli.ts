@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolvePaths } from "./paths.js";
 import { buildMemoryServer } from "./server.js";
 import { buildMemoryContext } from "./memory/context.js";
@@ -38,7 +39,7 @@ program.command("serve")
         ollamaUrl: paths.ollamaUrl,
         embeddingModel: paths.embeddingModel,
         toolProfile,
-        ...(dbOverride ? { memoryDbPath: dbOverride } : {}),
+        memoryDbPath: dbOverride || join(paths.dbDir, ".index.db"),
       });
       if (await siblingIsHealthy(port)) {
         process.stderr.write("healthy sibling already on port; exiting\n");

@@ -2,6 +2,24 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
+## Unreleased
+
+Upgrade notes:
+
+- `serve` and the shell verbs now use `BACKANT_MEMORY_HOME`. 0.4.1 ignored it and wrote to `~/.claude/kairos/memory`. If you set this variable, the rows that `serve` and the shell verbs wrote before do not show. To keep them, remove the variable, or close all sessions and move the `ns-*.db*` files to `$BACKANT_MEMORY_HOME/memory` (a file with the same name there holds only session summaries from the 0.4.1 hooks).
+- A github.com remote with a user name or token in the URL, with `http://` or with a trailing slash is now `owner/repo`. Rows that 0.4.1 wrote for such a checkout stay in `ns-__local__.db`.
+
+Changes:
+
+- The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get no digest and no handoff brief.
+- Recall on each prompt shows up to 900 characters and 3 cited files per hit.
+- `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings.
+- The daemon no longer stops after its first `/digest` request.
+- The digest is no longer empty when the active `task_state` has no `touched` list.
+- The global store of the HTTP daemon is in `BACKANT_MEMORY_HOME`.
+- `memory_recall` with a larger `k` no longer returns the shorter cached list.
+- A cut text no longer ends with half of an emoji.
+
 ## 0.4.1 (2026-09-24)
 
 - WAL journal mode, `busy_timeout` and reconnect-and-retry on `SQLITE_BUSY` for the shared namespace database (#10, fixes #8).

@@ -139,6 +139,17 @@ describe("recall", () => {
     expect(small.length).toBeLessThanOrEqual(big.length);
   });
 
+  it("a larger k is not cut to the k that filled the cache", async () => {
+    // WHY: the prompt hook recalls with k 4 and the tool text tells the model to
+    // ask again with a deeper k. The cache then gave back the same 4 rows.
+    const { db, embedder } = await setupDeterministic({});
+    for (const content of ["query a", "query b", "query c"]) {
+      await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
+    }
+    expect((await recall({ db, embedder, input: { cue: "query", k: 1 } })).length).toBe(1);
+    expect((await recall({ db, embedder, input: { cue: "query", k: 3 } })).length).toBe(3);
+  });
+
   it("logs to memory_ops_log on cache miss only", async () => {
     const { db, embedder } = await setupDeterministic({
       "thing": new Float32Array([1, 0, 0, 0]),

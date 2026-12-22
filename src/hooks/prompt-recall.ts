@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { clip, cut } from "./clip.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
@@ -45,7 +46,7 @@ export function shouldRecallPrompt(prompt: string): boolean {
 
 /** Collapse whitespace and cap length so a pasted log doesn't become a 5k-token embedding. */
 export function cueFromPrompt(prompt: string): string {
-  return prompt.replace(/\s+/g, " ").trim().slice(0, MAX_CUE_CHARS);
+  return cut(prompt.replace(/\s+/g, " ").trim(), MAX_CUE_CHARS);
 }
 
 export function formatAge(iso: string | undefined, now: Date): string {
@@ -59,20 +60,16 @@ export function formatAge(iso: string | undefined, now: Date): string {
   return `${Math.floor(d / 30)}mo`;
 }
 
-function truncate(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
-}
-
 /** Episodes are JSON; render situation → outcome instead of dumping the object. */
 function renderContent(h: RecallHit): string {
   if (h.type === "episode") {
     try {
       const e = JSON.parse(h.content) as { situation?: string; action_taken?: string; outcome?: string; evidence?: string };
       const parts = [e.situation ?? "", e.action_taken ? `→ ${e.action_taken}` : "", e.outcome ? `(outcome: ${e.outcome}${e.evidence ? `; ${e.evidence}` : ""})` : ""];
-      return truncate(parts.filter(Boolean).join(" ").replace(/\s+/g, " "), MAX_CONTENT_CHARS);
+      return clip(parts.filter(Boolean).join(" ").replace(/\s+/g, " "), MAX_CONTENT_CHARS);
     } catch { /* fall through to raw */ }
   }
-  return truncate(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
+  return clip(h.content.replace(/\s+/g, " "), MAX_CONTENT_CHARS);
 }
 
 /** Cited files let the model confirm a hit with one targeted read instead of a search. */
@@ -96,7 +93,7 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
     `## Memory recall — ${repo} (automatic, backant-memory)`,
     "Stored knowledge for this prompt, best match first; age = last reinforced. Use the hits as a map: go straight to their cited files instead of searching, and read those files before you answer.",
     ...lines,
-    "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write_ltm / memory_write_episode.",
+    "If one of these proves right, call memory_reinforce(id, 1.2, \"act-cite\"). Record new verified learnings with memory_write / memory_write_episode.",
   ].join("\n");
 }
 

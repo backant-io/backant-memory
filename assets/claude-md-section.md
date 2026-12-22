@@ -12,6 +12,6 @@ Do NOT write restatements of the diff, file listings, or anything greppable — 
 
 **Maintain.** Reinforce what proved useful (`memory_reinforce`); revise/promote/demote with `memory_edit`; relationships with `memory_graph`; `task_state` for long-running plans; `memory_maintain` for hygiene.
 
-**Session summaries are automatic.** A `PreCompact`/`SessionEnd` hook writes one deterministic `session_summary` per session (prompts, files touched, outcome); the next session sees it as "## Last session — resume here". It records what happened, not what you learned — durable lessons still need `memory_write_ltm`.
+**Session summaries are automatic.** A `PreCompact`/`SessionEnd` hook writes one deterministic `session_summary` per session (prompts, files touched, outcome); the next session sees it as "## Last session — resume here". It records what happened, not what you learned — durable lessons still need `memory_write` with `tier: "ltm"`.
 
 If the `backant-memory` tools are missing from a session, run `backant-memory doctor` in a terminal.

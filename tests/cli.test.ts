@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInstall } from "../src/install/installer.js";
@@ -57,5 +57,19 @@ describe("runInstall", () => {
     expect(JSON.stringify(st.hooks.SessionEnd).split("session-summary").length).toBe(2);
     expect(st.hooks.SessionEnd[0].hooks[0].timeout).toBe(20);
     expect(exec).toHaveBeenCalled(); // launchctl bootstrap + kickstart
+  });
+
+  it("refuses a wrong compact window before it changes anything", async () => {
+    // WHY: the check ran last, so a wrong number reported a failure after the
+    // service, the hooks and ~/.claude.json were changed.
+    const root = mkdtempSync(join(tmpdir(), "inst-"));
+    const exec = vi.fn(async () => ({ stdout: "", code: 0 }));
+    await expect(runInstall({
+      home: join(root, "h"), claudeDir: join(root, ".claude"), claudeJsonPath: join(root, ".claude.json"),
+      launchAgentsDir: join(root, "LaunchAgents"), logDir: join(root, "Logs"), assetDir: join(process.cwd(), "assets"),
+      exec, compactWindow: 50_000,
+    })).rejects.toThrow(/>= 100000/);
+    expect(exec).not.toHaveBeenCalled();
+    expect(readdirSync(root)).toEqual([]);
   });
 });

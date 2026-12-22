@@ -6,6 +6,8 @@ export interface CacheKeyInput {
   tier?: string;
   types?: string[];
   repo?: string;
+  /** Hit count of the call: the cached list is cut to it, so a larger k needs its own entry. */
+  k?: number;
 }
 
 export function cacheKey(input: CacheKeyInput): string {
@@ -14,6 +16,7 @@ export function cacheKey(input: CacheKeyInput): string {
     tier: input.tier ?? "any",
     types: [...(input.types ?? [])].sort(),
     repo: input.repo ?? "",
+    k: input.k,
   };
   return createHash("sha256").update(JSON.stringify(norm)).digest("hex");
 }

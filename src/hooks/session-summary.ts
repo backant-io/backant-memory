@@ -1,4 +1,5 @@
 import { isHookEntry } from "./is-entry.js";
+import { cut } from "./clip.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
@@ -98,7 +99,7 @@ export function summarizeTranscript(
       const t = textOf(c).trim();
       if (t && !t.startsWith("<")) {
         if (!s.startedAt && o.timestamp) s.startedAt = o.timestamp;
-        s.prompts.push(t.replace(/\s+/g, " ").slice(0, MAX_PROMPT_CHARS));
+        s.prompts.push(cut(t.replace(/\s+/g, " "), MAX_PROMPT_CHARS));
       }
       continue;
     }
@@ -108,7 +109,7 @@ export function summarizeTranscript(
       for (const p of parts) {
         if (!p || typeof p !== "object") continue;
         if (p.type === "text" && typeof p.text === "string" && p.text.trim()) {
-          s.lastAssistantText = p.text.trim().replace(/\s+/g, " ").slice(0, MAX_OUTCOME_CHARS);
+          s.lastAssistantText = cut(p.text.trim().replace(/\s+/g, " "), MAX_OUTCOME_CHARS);
         }
         if (p.type === "tool_use") {
           const name = String(p.name ?? "");

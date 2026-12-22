@@ -56,6 +56,7 @@ describe("setCompactWindow", () => {
     writeFileSync(p, JSON.stringify({ model: "opus", hooks: { SessionStart: [] } }));
     setCompactWindow(p, 250000);
     expect(JSON.parse(readFileSync(p, "utf8"))).toEqual({ model: "opus", hooks: { SessionStart: [] }, autoCompactWindow: 250000 });
-    expect(() => setCompactWindow(p, 1000)).toThrow(/>= 50000/);
+    // WHY: Claude Code refuses less than 100000 tokens.
+    expect(() => setCompactWindow(p, 99_999)).toThrow(/>= 100000/);
   });
 });
