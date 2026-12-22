@@ -2,10 +2,9 @@ import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import type { ProcedureContent, FailureSignature } from "../../memory/types.js";
 import type { ActionType } from "../../memory/episodic-types.js";
-import { embeddingToJson } from "../../memory/embedding-util.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import {
-  parseProcedure, serializeProcedure, embeddingTextFor,
+  parseProcedure, serializeProcedure,
   applySuccess, applyFailure, shouldPromote, shouldArchive,
 } from "../../memory/procedure-content.js";
 import { writeEpisode } from "./write-episode.js";
@@ -112,19 +111,12 @@ export async function procedureOutcome(deps: ProcedureOutcomeDeps): Promise<Proc
   //    UPDATE fires bump_seq_on_memory_update so recall_cache invalidates correctly).
   const newContentJson = serializeProcedure(stripInternal(next));
   const storedJson = JSON.stringify(next); // keep the internal bookkeeping field in the row
-  const reEmbed = next.status !== prior.status; // name/trigger unchanged, but cheap to keep stable
-  const embJson = reEmbed
-    ? embeddingToJson(await deps.embedder.embed(embeddingTextFor(next)))
-    : null;
 
   const stmts: { sql: string; args: any[] }[] = [
     {
-      sql: embJson
-        ? "UPDATE memory SET content = ?, last_reinforced = ?, embedding = vector32(?) WHERE id = ?"
-        : "UPDATE memory SET content = ?, last_reinforced = ? WHERE id = ?",
-      args: embJson
-        ? [storedJson, now, embJson, deps.input.procedure_id]
-        : [storedJson, now, deps.input.procedure_id],
+      // The vector is made from the name and the trigger, and these do not change.
+      sql: "UPDATE memory SET content = ?, last_reinforced = ? WHERE id = ?",
+      args: [storedJson, now, deps.input.procedure_id],
     },
     {
       sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)",

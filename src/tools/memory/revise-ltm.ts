@@ -1,6 +1,6 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
-import { embeddingToJson } from "../../memory/embedding-util.js";
+import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 
 export interface ReviseLtmDeps {
@@ -29,8 +29,7 @@ export async function reviseLtm(deps: ReviseLtmDeps): Promise<{
   );
   if (!current) throw new Error(`LTM entry not found: ${deps.id}`);
 
-  const newEmbedding = await deps.embedder.embed(deps.new_content);
-  const embJson = embeddingToJson(newEmbedding);
+  const vector = await vectorForSave(deps.db, deps.embedder, deps.new_content);
   const newVersion = Number(current.revision_count) + 1;
 
   await deps.db.batch([
@@ -50,8 +49,8 @@ export async function reviseLtm(deps: ReviseLtmDeps): Promise<{
       ],
     },
     {
-      sql: "UPDATE memory SET content = ?, revision_count = ?, last_reinforced = ?, embedding = vector32(?) WHERE id = ?",
-      args: [deps.new_content, newVersion, now, embJson, deps.id],
+      sql: `UPDATE memory SET content = ?, revision_count = ?, last_reinforced = ?, embedding = ${vector.sql} WHERE id = ?`,
+      args: [deps.new_content, newVersion, now, ...vector.args, deps.id],
     },
     {
       sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)",

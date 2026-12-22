@@ -567,7 +567,8 @@ async function cmdPasses() {
     await pool(jobs);
     // Fail loud: a system that saved nothing is the same as "none", and its rows
     // would look like a valid result.
-    for (const s of systems.filter((x) => !["none", "code", "nudge"].includes(x))) for (let rep = 0; rep < reps; rep++) {
+    // Nobody tells product and native-default to save, so an empty store is a result there.
+    for (const s of systems.filter((x) => !["none", "code", "nudge", "product", "native-default"].includes(x))) for (let rep = 0; rep < reps; rep++) {
       const n = await storeRows(join(storeRoot, s, String(rep)));
       process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
       if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);

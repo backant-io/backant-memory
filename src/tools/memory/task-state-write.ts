@@ -1,6 +1,6 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
-import { embeddingToJson } from "../../memory/embedding-util.js";
+import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import { sanitizeNamespace } from "../../memory/repo-identity.js";
 import type { TaskStateContent } from "../../memory/episodic-types.js";
@@ -57,7 +57,7 @@ export async function taskStateWrite(deps: TaskStateWriteDeps): Promise<{ id: st
     deps.input.status === "active" ? ACTIVE_PINNED_WEIGHT : COMPLETED_BASELINE_WEIGHT;
 
   // Embed over the title so observe can recall the epic by topic.
-  const json = embeddingToJson(await deps.embedder.embed(deps.input.title));
+  const vector = await vectorForSave(deps.db, deps.embedder, deps.input.title);
 
   const existing = await deps.db.get<{ id: string }>(
     "SELECT id FROM memory WHERE id = ?",
@@ -68,9 +68,9 @@ export async function taskStateWrite(deps: TaskStateWriteDeps): Promise<{ id: st
     await deps.db.batch([
       {
         sql: `UPDATE memory
-                SET content = ?, weight = ?, last_reinforced = ?, embedding = vector32(?)
+                SET content = ?, weight = ?, last_reinforced = ?, embedding = ${vector.sql}
               WHERE id = ?`,
-        args: [content, weight, now, json, id],
+        args: [content, weight, now, ...vector.args, id],
       },
       {
         sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)",
@@ -92,8 +92,8 @@ export async function taskStateWrite(deps: TaskStateWriteDeps): Promise<{ id: st
         sql: `INSERT INTO memory
                 (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                  dream_citations, act_citations, revision_count, embedding)
-              VALUES (?, ?, 'ltm', 'task_state', ?, ?, ?, ?, ?, 0, 0, 0, vector32(?))`,
-        args: [id, repo, content, JSON.stringify([`epic:${deps.input.epic_id}`]), weight, now, now, json],
+              VALUES (?, ?, 'ltm', 'task_state', ?, ?, ?, ?, ?, 0, 0, 0, ${vector.sql})`,
+        args: [id, repo, content, JSON.stringify([`epic:${deps.input.epic_id}`]), weight, now, now, ...vector.args],
       },
       {
         sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)",

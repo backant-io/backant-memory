@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
-import { embeddingToJson } from "../memory/embedding-util.js";
+import { vectorForSave } from "../memory/late-vectors.js";
 import { redact } from "../memory/redact.js";
 import type { MemoryDb } from "../memory/libsql-db.js";
 import type { Embedder } from "../ollama/embeddings.js";
@@ -256,13 +256,12 @@ export async function upsertSessionSummary(deps: {
   const repo = deps.repo ?? deps.db.repo;
   const id = sessionSummaryId(deps.startedAt ?? now, deps.sessionId);
   // The next session reads this row by its date. It must be there also when Ollama is down.
-  const embedding = await deps.embedder.embed(deps.content).then((v) => [embeddingToJson(v)], () => []);
-  const vector = embedding.length ? "vector32(?)" : "NULL";
+  const vector = await vectorForSave(deps.db, deps.embedder, deps.content);
   const sources = JSON.stringify([`session:${deps.sessionId}`, `hook:${deps.event}`]);
   const existing = await deps.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [id]);
   if (existing) {
     await deps.db.batch([
-      { sql: `UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = ${vector} WHERE id = ?`, args: [deps.content, sources, now, ...embedding, id] },
+      { sql: `UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = ${vector.sql} WHERE id = ?`, args: [deps.content, sources, now, ...vector.args, id] },
       { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
       { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },
     ]);
@@ -273,8 +272,8 @@ export async function upsertSessionSummary(deps: {
       sql: `INSERT INTO memory
               (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                dream_citations, act_citations, revision_count, embedding)
-            VALUES (?, ?, 'stm', 'session_summary', ?, ?, 1.0, ?, ?, 0, 0, 0, ${vector})`,
-      args: [id, repo, deps.content, sources, now, now, ...embedding],
+            VALUES (?, ?, 'stm', 'session_summary', ?, ?, 1.0, ?, ?, 0, 0, 0, ${vector.sql})`,
+      args: [id, repo, deps.content, sources, now, now, ...vector.args],
     },
     { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },
     {
