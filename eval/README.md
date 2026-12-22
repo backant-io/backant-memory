@@ -8,6 +8,10 @@ Does backant-memory make Claude Code use fewer tokens and less time, and does it
 - Claude Code reports the numbers itself: `usage` (input, cache read, cache write, output), `num_turns` and `duration_ms`.
 - A blind judge (a separate `claude -p`, no tools) checks each answer against the task's required facts. It never sees the arm.
 - The report gives the geometric mean of the per-task ratio (arm / base), with a 95% bootstrap interval (deterministic seed).
+- `curve` pairs each system with the base on the same task and repetition. It gives the change of the sum of tokens and time, and the difference of the correct answers, with a 95% interval that draws tasks and repetitions again. It shows failed runs, answers without a grade, hook errors and API retries for each arm. A failed run counts as a wrong answer, and its pair is not in the tokens and time. A file with more than one agent, model or judge is refused.
+- `passes` rotates the arm that starts first. The tasks of one store and repo run one after the other, so `--concurrency` does not change what a system can learn in a pass. Numbers from before this change used a different order: do not compare them with new numbers.
+- Before the first run, each hook starts one time on an empty store, and the eval stops when a hook fails. After each pass, the eval stops when a memory system has an empty store.
+- Time is only valid when both arms run at the same time on a computer without other load. `curve` says when it cannot prove that.
 - The memory arms read a frozen copy of a store (`sqlite3 .backup`) through their own daemon, so a run never writes to the live store and every arm sees the same rows.
 
 ## Arms
@@ -31,6 +35,7 @@ node eval/run.mjs run    --tasks tasks.jsonl --arms none,mem --reps 2 --out r.js
 node eval/run.mjs chain  --tasks tasks.jsonl --arms none,mem,mem+w60000 --out c.jsonl   # one session per repo, tasks as consecutive prompts
 node eval/run.mjs judge  --tasks tasks.jsonl --in r.jsonl
 node eval/run.mjs report --in r.jsonl --base none
+node eval/run.mjs curve  --in r.jsonl[,more.jsonl]    # passes: change per pass with 95% intervals, failed runs, noise
 node eval/retrieval.mjs tasks.jsonl 41515 10    # gold memory row in the top 4? (no LLM)
 ```
 

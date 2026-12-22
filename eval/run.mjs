@@ -9,6 +9,7 @@
 //   node eval/run.mjs run    --tasks t.jsonl --arms none,mem --reps 2 --out r.jsonl
 //   node eval/run.mjs judge  --tasks t.jsonl --in r.jsonl
 //   node eval/run.mjs report --in r.jsonl [--base none]
+//   node eval/run.mjs curve  --in r.jsonl[,more.jsonl] [--base none]
 //
 // The memory arms read a frozen store copy: set BACKANT_MEMORY_HOME and
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
@@ -19,6 +20,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
 import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
+import { readTrace, storeRows, wantHooks } from "./guard.mjs";
+import { firstGood, interleavedJobs, interval, mean, pairRuns, runNoise, seeded } from "./stats.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -292,7 +295,8 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
     argv = [
       "-p", prompt,
-      "--output-format", "json",
+      // The stream shows each hook exit and each API retry; the last line is the result.
+      "--output-format", "stream-json", "--verbose", "--include-hook-events",
       "--setting-sources", "",
       "--settings", JSON.stringify({ ...(a.settings ?? {}), hooks: a.hooks }),
       "--strict-mcp-config", "--mcp-config", mcpPath,
@@ -314,12 +318,14 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     p.on("close", (code) => {
       clearTimeout(kill);
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
-      let j = null;
-      try { j = JSON.parse(out); } catch { /* fall through */ }
+      let j = null, trace = {};
+      if (EVAL_AGENT === "claude") ({ result: j, ...trace } = readTrace(out));
+      else try { j = JSON.parse(out); } catch { /* fall through */ }
       const u = parseUsage(j);
       done({
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL, effort: EVAL_EFFORT,
         ...(chain ? { chain: chain.id, step: chain.step } : {}), session_id: u.session_id,
+        started_at: started, ...trace,
         ok: !!j && !u.is_error, exit: code,
         tokens: u.tokens, total_tokens: u.total_tokens,
         cost_usd: u.cost_usd, turns: u.turns,
@@ -338,8 +344,9 @@ async function cmdRun() {
   const out = args.out;
   const done = new Set(readJsonl(out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
   const jobs = [];
+  for (const a of arms) wantHooks(a, arm(a));
   // Interleave arms per task so drift (load, cache, rate limits) hits both arms alike.
-  for (let rep = 0; rep < reps; rep++) for (const t of tasks) for (const a of arms) if (!done.has(`${t.id}|${a}|${rep}`)) jobs.push([t, a, rep]);
+  for (const { unit: t, arm: a, rep } of interleavedJobs(tasks, arms, reps)) if (!done.has(`${t.id}|${a}|${rep}`)) jobs.push([t, a, rep]);
   const conc = Number(args.concurrency ?? 3);
   let i = 0, n = 0;
   await Promise.all(Array.from({ length: conc }, async () => {
@@ -369,7 +376,8 @@ async function cmdChain() {
   const out = args.out;
   const done = new Set(readJsonl(out).filter((r) => r.ok && r.chain).map((r) => `${r.chain}|${r.arm}|${r.rep}|${r.step}`));
   const jobs = [];
-  for (let rep = 0; rep < reps; rep++) for (const [id, ts] of chains) for (const a of arms) jobs.push([id, ts, a, rep]);
+  for (const a of arms) wantHooks(a, arm(a));
+  for (const { unit: [id, ts], arm: a, rep } of interleavedJobs([...chains], arms, reps)) jobs.push([id, ts, a, rep]);
   let i = 0;
   await Promise.all(Array.from({ length: Number(args.concurrency ?? 3) }, async () => {
     while (i < jobs.length) {
@@ -468,59 +476,92 @@ async function cmdPasses() {
     }));
   };
   const record = (r, extra) => { appendFileSync(out, JSON.stringify({ ...r, ...extra }) + "\n"); process.stderr.write(`${extra.phase} ${r.arm} rep${r.rep} ${r.task}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED exit=${r.exit}`}\n`); };
+  const probe = mkdtempSync(join(tmpdir(), "memprobe-"));
+  for (const s of systems) wantHooks(s, systemArm(s, join(probe, s)));
+  rmSync(probe, { recursive: true, force: true });
+  const repos = [...new Set(tasks.map((t) => t.repo_dir))];
   for (const [fi, fold] of folds.entries()) {
-    const jobs = [];
-    for (let rep = 0; rep < reps; rep++) for (const s of systems) for (const t of tasks.filter((t) => t.kind === fold)) {
-      if (done.has(`${t.id}|${s}|${rep}`)) continue;
-      jobs.push(async () => record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s }));
-    }
+    // One lane for each system, repetition and repo; its tasks run one after the
+    // other, as a developer works. Tasks of one store that run at the same time
+    // learn from each other or not by chance and by --concurrency.
+    const jobs = interleavedJobs(repos, systems, reps).map(({ unit, arm: s, rep }) => async () => {
+      for (const t of tasks.filter((t) => t.kind === fold && t.repo_dir === unit)) {
+        if (done.has(`${t.id}|${s}|${rep}`)) continue;
+        record(await runOne(t, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `pass${fi + 1}`, fold, system: s });
+        if (s !== "none") await captureDone();
+      }
+    });
     await pool(jobs);
+    // Fail loud: a system that saved nothing is the same as "none", and its rows
+    // would look like a valid result.
+    for (const s of systems.filter((x) => x !== "none")) for (let rep = 0; rep < reps; rep++) {
+      const n = await storeRows(join(storeRoot, s, String(rep)));
+      process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
+      if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);
+    }
     if (fi === folds.length - 1 || args["no-research"]) continue;
     // Research phase between passes: one session per repo and memory system.
     const rjobs = [];
     const areas = new Map();
     for (const t of tasks) { const k = t.repo_dir; if (!areas.has(k)) areas.set(k, new Set()); areas.get(k).add(t.area.split("/").slice(1).join("/")); }
-    for (let rep = 0; rep < reps; rep++) for (const s of systems.filter((x) => x !== "none")) for (const [repo, as] of areas) {
+    for (const { unit: [repo, as], arm: s, rep } of interleavedJobs([...areas], systems.filter((x) => x !== "none"), reps)) {
       const id = `research-${fi + 1}-${repo.split("/").pop()}`;
       if (done.has(`${id}|${s}|${rep}`)) continue;
       const prompt = `Study these areas of this repo: ${[...as].join("; ")}. For each area, read the main code and find which files matter, the important names, and how the parts connect. Save what a developer needs for later questions about these areas to your memory. Reply with a short summary.`;
       rjobs.push(async () => record(await runOne({ id, kind: "R", repo_dir: repo, prompt }, s, rep, null, systemArm(s, join(storeRoot, s, String(rep)))), { phase: `research${fi + 1}`, fold: "R", system: s }));
     }
     await pool(rjobs);
+    await captureDone();
   }
 }
 
+// The capture hook saves in a detached worker. The next session must not start
+// before the row is there. The wait is not part of a measured time.
+async function captureDone() {
+  const worker = `${resolve(args.dist ?? join(ROOT, "dist"))}/hooks/capture.js --worker`;
+  for (let i = 0; i < 160 && spawnSync("pgrep", ["-f", worker]).status === 0; i++) await new Promise((r) => setTimeout(r, 250));
+}
+
 // ---- curve: learning per pass ------------------------------------------------
-// Per system and pass: mean tokens, time and judged correctness, and the paired
-// ratio to "none" on the same fold. Research sessions are added as overhead, so
-// "total" shows whether the learning paid for itself over the whole run.
+// Per system and pass: tokens, time and correct answers against the base, paired by
+// task and repetition, with 95% intervals (eval/stats.mjs). Research sessions are in
+// "all", so it shows whether the learning paid for itself over the whole run.
 function cmdCurve() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
-  const sys = [...new Set(rows.map((r) => r.arm))];
-  const passes = [...new Set(rows.filter((r) => r.phase?.startsWith("pass")).map((r) => r.phase))].sort();
-  const gm = (xs) => Math.exp(mean(xs.map(Math.log)));
-  const lines = ["system    pass   tokens   vs none   time_s  vs none  correct"];
-  const tot = new Map();
-  for (const s of sys) for (const ph of passes) {
-    const rs = rows.filter((r) => r.arm === s && r.phase === ph);
-    if (!rs.length) continue;
-    const ratio = (key) => {
-      const xs = [];
-      for (const r of rs) {
-        const b = rows.filter((x) => x.arm === "none" && x.task === r.task);
-        if (b.length) xs.push(r[key] / mean(b.map((x) => x[key])));
-      }
-      return xs.length ? `${((gm(xs) - 1) * 100).toFixed(0)}%` : "-";
-    };
-    const j = rs.filter((r) => r.judge);
-    lines.push(`${s.padEnd(9)} ${ph.padEnd(6)} ${String(Math.round(mean(rs.map((r) => r.total_tokens)))).padStart(7)}  ${ratio("total_tokens").padStart(7)}  ${(mean(rs.map((r) => r.duration_ms)) / 1000).toFixed(1).padStart(6)}  ${ratio("duration_ms").padStart(7)}  ${j.length ? `${j.filter((r) => r.judge.correct).length}/${j.length}` : "-"}`);
+  const raw = String(args.in).split(",").flatMap(readJsonl);
+  const base = args.base ?? "none";
+  for (const [what, get] of [["agent", (r) => r.agent], ["model", (r) => r.model], ["effort", (r) => r.effort], ["judge", (r) => r.judge && `${r.judge.judge_agent}/${r.judge.judge_model}/${r.judge.judge_effort}`]]) {
+    const seen = new Set(raw.map(get).filter(Boolean));
+    if (seen.size > 1) throw new Error(`the rows have more than one ${what} (${[...seen].join(", ")}); they cannot be compared`);
   }
-  lines.push("whole run (passes + research): system, tokens, minutes, research share");
-  for (const s of sys) {
-    const rs = rows.filter((r) => r.arm === s);
-    const res = rs.filter((r) => r.phase?.startsWith("research"));
-    const sum = rs.reduce((a, r) => a + r.total_tokens, 0);
-    lines.push(`  ${s.padEnd(9)} ${String(sum).padStart(11)}  ${(rs.reduce((a, r) => a + r.duration_ms, 0) / 60000).toFixed(1).padStart(6)}  ${sum ? ((100 * res.reduce((a, r) => a + r.total_tokens, 0)) / sum).toFixed(0) : 0}%`);
+  const { rows, tally } = firstGood(raw);
+  if (!tally.some((t) => t.arm === base)) throw new Error(`no rows of the base arm ${base}`);
+  const pct = (x) => `${x > 0 ? "+" : ""}${(100 * x).toFixed(0)}`;
+  const ci = (c, unit) => (c ? `${pct(c.change)}${unit} [${pct(c.lo)}..${pct(c.hi)}]` : "-");
+  const lines = ["arm        runs  failed  no good run  second good run  not judged  hook errors  api retries"];
+  for (const t of tally) lines.push(`${t.arm.padEnd(9)} ${String(t.rows).padStart(5)}  ${String(t.failed).padStart(6)}  ${String(t.open).padStart(11)}  ${String(t.duplicate).padStart(15)}  ${String(t.unjudged).padStart(10)}  ${String(t.traced ? t.hookErrors : "?").padStart(11)}  ${String(t.traced ? t.retries : "?").padStart(11)}`);
+  for (const s of tally.map((t) => t.arm).filter((a) => a !== base)) {
+    const pairs = pairRuns(rows, s, base);
+    if (!pairs.length) { lines.push(`${s}: no pair with ${base}`); continue; }
+    const reps = new Set(pairs.map((p) => p.rep)).size;
+    lines.push(`${s} against ${base}: ${pairs.length} pairs, ${new Set(pairs.map((p) => p.task)).size} tasks, ${reps} repetitions. Change of the sum [95% interval]; facts and correct in points`);
+    lines.push("pass    pairs  tokens               time                 facts stated         correct (all facts)");
+    for (const ph of [...new Set(pairs.map((p) => p.phase))].sort().concat("all")) {
+      const ps = ph === "all" ? pairs : pairs.filter((p) => p.phase === ph);
+      const [tok, ms, facts, right] = ["tok", "ms", "facts", "right"].map((k) => interval(ps, k, { extra: ph === "all" }));
+      lines.push(`${ph.padEnd(7)} ${String(tok?.n ?? 0).padStart(5)}  ${ci(tok, "%").padEnd(20)} ${ci(ms, "%").padEnd(20)} ${ci(facts, "").padEnd(20)} ${right ? `${right.arm}/${right.n} against ${right.base}/${right.n}, ${ci(right, "")}` : "-"}`);
+    }
+    const each = [...new Set(pairs.map((p) => p.rep))].sort().map((rep) => interval(pairs.filter((p) => p.rep === rep), "tok", { extra: true, n: 1 }));
+    lines.push(`tokens for each repetition: ${each.map((c) => (c ? `${pct(c.change)}%` : "-")).join(", ")}`);
+    if (reps < 3) lines.push("fewer than 3 repetitions: the drift between repetitions is not known. This is not a result.");
+    for (const [k, name] of [["tok", "tokens"], ["ms", "time"], ["right", "correct"]]) {
+      const z = runNoise(pairs, k);
+      if (z) lines.push(`noise of ${name}: ${(100 * z.sd).toFixed(1)}${k === "right" ? " points" : "%"} after one repetition; repetitions to find 5, 10, 20: ${[0.05, 0.1, 0.2].map(z.reps).join(", ")}`);
+    }
+    // Load and speed of the API change with the hour: arms must run at the same time.
+    const starts = (a) => rows.filter((r) => r.arm === a && r.started_at).map((r) => r.started_at).sort((x, y) => x - y);
+    const [x, y] = [starts(s), starts(base)];
+    if (!x.length || !y.length) lines.push("start times are not in the rows: cannot prove that the arms ran at the same time. Do not trust the time column.");
+    else if (Math.abs(median(x) - median(y)) > 0.25 * (Math.max(x.at(-1), y.at(-1)) - Math.min(x[0], y[0]))) lines.push("the arms did not run at the same time: do not trust the time column.");
   }
   console.log(lines.join("\n"));
 }
@@ -561,6 +602,8 @@ function judgeOne(task, answer) {
         const j = JSON.parse(out);
         const text = j.result ?? j.text ?? "";
         const v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+        // A short list or the text "false" is not a grade.
+        if (v.facts.length !== task.facts.length || ![...v.facts, v.contradiction].every((x) => typeof x === "boolean")) throw new Error("bad grade");
         const hit = v.facts.filter(Boolean).length;
         done({ score: hit / task.facts.length, correct: hit === task.facts.length && !v.contradiction, facts: v.facts, contradiction: v.contradiction, judge_agent: JUDGE_AGENT, judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT });
       } catch { done(null); }
@@ -577,26 +620,27 @@ async function cmdJudge() {
   await Promise.all(Array.from({ length: Number(args.concurrency ?? 4) }, async () => {
     while (i < todo.length) {
       const r = todo[i++];
-      r.judge = await judgeOne(tasks.get(r.task), r.result);
+      // A bad reply is a fault of the judge, not of the answer: ask again, and never count it as wrong.
+      for (let n = 0; n < 3 && !r.judge; n++) r.judge = await judgeOne(tasks.get(r.task), r.result);
     }
   }));
   writeFileSync(args.in, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
-  process.stderr.write(`judged ${todo.length}\n`);
+  const bad = todo.filter((r) => !r.judge).length;
+  process.stderr.write(`judged ${todo.length - bad}\n`);
+  if (bad) { process.stderr.write(`${bad} answers have NO grade after 3 tries; run judge again\n`); process.exitCode = 1; }
 }
 
 // ---- report -------------------------------------------------------------------
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : NaN; };
-const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-// Deterministic LCG so a report is reproducible.
 function bootstrapCI(xs, stat, n = 4000) {
-  let seed = 42;
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+  const rnd = seeded();
   const vals = Array.from({ length: n }, () => stat(Array.from({ length: xs.length }, () => xs[Math.floor(rnd() * xs.length)]))).sort((a, b) => a - b);
   return [vals[Math.floor(0.025 * n)], vals[Math.floor(0.975 * n)]];
 }
 
 function cmdReport() {
-  const rows = readJsonl(args.in).filter((r) => r.ok);
+  const all = readJsonl(args.in);
+  const rows = all.filter((r) => r.ok);
   const base = args.base ?? "none";
   const arms = [...new Set(rows.map((r) => r.arm))];
   const kinds = [...new Set(rows.map((r) => r.kind))].sort();
@@ -609,6 +653,7 @@ function cmdReport() {
   const agg = (rs, f) => mean(rs.map(f));
   const lines = [];
   lines.push(`runs: ${rows.length}, base arm: ${base}`);
+  for (const t of firstGood(all).tally) if (t.failed || t.unjudged || t.duplicate) lines.push(`${t.arm}: ${t.failed} failed, ${t.unjudged} not judged, ${t.duplicate} second good runs`);
   lines.push("arm      kind  n   tokens(mean)  cost$   turns  time_s  correct");
   for (const a of arms) for (const kind of ["ALL", ...kinds]) {
     const rs = rows.filter((r) => r.arm === a && (kind === "ALL" || r.kind === kind));
