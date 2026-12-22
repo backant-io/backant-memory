@@ -253,6 +253,16 @@ describe("recall", () => {
     expect(opsRows.length).toBe(1);
   });
 
+  it("cache write failure (full disk) does not fail the recall", async () => {
+    const { db, embedder } = await setupDeterministic({ "x": new Float32Array([1, 0, 0, 0]) });
+    await writeStm({ db, embedder, input: { type: "observation", content: "x", sources: [] } });
+    await db.run(
+      "CREATE TRIGGER full BEFORE INSERT ON recall_cache BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    );
+    const r = await recall({ db, embedder, input: { cue: "x", k: 5 } });
+    expect(r.length).toBe(1);
+  });
+
   it("the live fusion scores a citation-boosted row above an identical plain row", async () => {
     // End-to-end proof that the flipped coefficient is load-bearing in PRODUCTION
     // recall(), not just in unit tests that pass weights explicitly. Both rows are

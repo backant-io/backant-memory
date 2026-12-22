@@ -263,7 +263,12 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     last_reinforced: h.last_reinforced,
   }));
 
-  await writeCache(deps.db, key, top, currentSeq);
+  try {
+    await writeCache(deps.db, key, top, currentSeq);
+  } catch (err) {
+    // The cache is only a copy. A full disk must not hide the memories.
+    process.stderr.write(`[recall-cache] write failed, recall unaffected: ${(err as Error).message}\n`);
+  }
 
   const cycleId = deps.cycleId ?? UNTRACKED_CYCLE_ID;
   const timestamp = new Date().toISOString();
