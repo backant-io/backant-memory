@@ -441,6 +441,12 @@ function systemArm(name, store) {
       const hook = (f, timeout = 10) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout }] });
       return { hooks: { UserPromptSubmit: [hook("prompt-recall.js")], PostToolUse: [{ matcher: "Read", ...hook("capture.js") }], Stop: [hook("capture.js")] }, mcp: {}, tools, env, checkDaemon: false };
     }
+    // Ablation of auto: the prompt hook alone, nothing is saved. The store stays empty,
+    // so auto minus code is what the memory adds to the code that the hook gives.
+    case "code": {
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      return { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", "prompt-recall.js")}`, timeout: 10 }] }] }, mcp: {}, tools, env, checkDaemon: false };
+    }
     // No hooks and no MCP. The agent recalls and writes with the shell verbs.
     // Same use-and-save sentence as the other agent-driven systems; only the
     // tool sentence differs. Empty store, cold path (port 9), like auto.
@@ -494,7 +500,7 @@ async function cmdPasses() {
     await pool(jobs);
     // Fail loud: a system that saved nothing is the same as "none", and its rows
     // would look like a valid result.
-    for (const s of systems.filter((x) => x !== "none")) for (let rep = 0; rep < reps; rep++) {
+    for (const s of systems.filter((x) => x !== "none" && x !== "code")) for (let rep = 0; rep < reps; rep++) {
       const n = await storeRows(join(storeRoot, s, String(rep)));
       process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
       if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);

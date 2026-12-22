@@ -370,6 +370,7 @@ describe("the four memory verbs the office CLI exposes", () => {
     const report = renderUsageReport({
       totalSessions: 0, minTurns: 10, byEntrypoint: [], totalMemoryCalls: 0,
       totalAssistantTurns: 0, callsPer1kTurns: 0, memoryCallsByName: {}, topProjects: [],
+      recall: { prompts: 0, chars: 0, hits: 0, citedNew: 0, citedOpened: 0 },
     } as unknown as Parameters<typeof renderUsageReport>[0]);
     for (const verb of CLI_MEMORY_VERBS) {
       expect(report).toContain(`backant-memory ${verb}`);

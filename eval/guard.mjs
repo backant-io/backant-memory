@@ -36,11 +36,16 @@ export async function storeRows(dir) {
 
 // The result line of a run, and what went wrong on the way to it.
 export function readTrace(out) {
-  const t = { result: null, hook_errors: 0, recall_chars: 0, api_retries: 0, retry_ms: 0, mcp_failed: 0 };
+  const t = { result: null, hook_errors: 0, recall_chars: 0, api_retries: 0, retry_ms: 0, mcp_failed: 0, calls: [] };
   for (const line of out.split("\n")) {
     let j;
     try { j = JSON.parse(line); } catch { continue; }
     if (j.type === "result") t.result = j;
+    // What the turns are for: one list per message, "Read src/a.ts:10+40".
+    else if (j.type === "assistant") {
+      const uses = (j.message?.content ?? []).filter((c) => c.type === "tool_use").map(({ name, input: i = {} }) => `${name} ${i.file_path ?? i.command ?? i.pattern ?? i.description ?? ""}${i.offset ? `:${i.offset}+${i.limit ?? ""}` : ""}`.slice(0, 200));
+      if (uses.length) t.calls.push({ id: j.message.id, uses });
+    }
     else if (j.subtype === "api_retry") { t.api_retries++; t.retry_ms += j.retry_delay_ms ?? 0; }
     else if (j.subtype === "init") t.mcp_failed += (j.mcp_servers ?? []).filter((m) => m.status === "failed").length;
     else if (j.subtype === "hook_response") {

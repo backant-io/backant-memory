@@ -10,7 +10,7 @@ import { redact } from "../memory/redact.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
-import { findPlaces, prefetch } from "./prefetch.js";
+import { findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -245,12 +245,17 @@ if (isHookEntry("prompt-recall")) {
       // A subagent starts with an empty context: what the main session saw is new to it.
       const seen = call ? new Set<string>() : readInjected(paths.dbDir, sessionId);
 
-      const places = await findPlaces(cwd, cue);
+      // Both searches run at the same time: on a cold disk git alone can need more than a second.
+      let places = NO_PLACES;
+      const located = findPlaces(cwd, cue).then((p) => { places = p; });
       const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
-        const code = prefetch(cwd, cue, places, hits, seen);
-        // A captured answer already helped to choose the code. Its text would only cost tokens.
-        const shown = hits.filter((h) => !seen.has(h.id) && !(code.text && h.sources?.includes("capture:stop")));
-        const context = [formatPromptRecall(repo, checkStale(cwd, shown), now), code.text].filter(Boolean).join("\n\n");
+        const fresh = checkStale(cwd, hits.filter((h) => !seen.has(h.id)));
+        // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.
+        const [learned, answers] = [fresh.filter((h) => !h.sources?.includes("capture:stop")), fresh];
+        const rows = formatPromptRecall(repo, learned, now);
+        const code = prefetch(cwd, cue, places, hits, seen, MAX_CONTEXT_CHARS - rows.length - 2);
+        const shown = code.text ? learned : answers;
+        const context = code.text ? [rows, code.text].filter(Boolean).join("\n\n") : formatPromptRecall(repo, answers, now);
         if (!context) return;
         await emit(call ? agentOutput(call, context) : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } });
         if (!call) rememberInjected(paths.dbDir, sessionId, [...shown, ...code.ids.map((id) => ({ id }))]);
@@ -277,8 +282,11 @@ if (isHookEntry("prompt-recall")) {
           repo = ctx.db.repo || cwd;
         } catch { /* no recall: the code can still help */ }
       }
+      const found = hits ?? [];
+      late = () => send(repo, found);
+      await located;
       late = async () => {};
-      await send(repo, hits ?? []);
+      await send(repo, found);
     } catch {
       /* never block a prompt */
     }

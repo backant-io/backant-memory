@@ -82,6 +82,20 @@ describe("prefetch", () => {
     expect((await rank([])).includes("code:src/billing.py:charge_invoice")).toBe(true);
   });
 
+  it("stays in the room that the memory rows leave: Claude Code hides a hook text above 10,000 characters", async () => {
+    const body = Array.from({ length: 80 }, (_, i) => `        self.rotated_${i} = sign(cookie, secret, key, session)`).join("\n");
+    put("src/long.py", Array.from({ length: 6 }, (_, i) => `def rotate_session_cookie_${i}(self):\n${body}\n`).join("\n"));
+    git("add", "."); git("commit", "-q", "-m", "long");
+    const pl = await findPlaces(repo, PROMPT);
+    for (const room of [9_900, 6_000]) {
+      const { text, ids } = prefetch(repo, PROMPT, pl, [], new Set(), room);
+      expect(text.length).toBeLessThanOrEqual(room);
+      expect(ids.length).toBeGreaterThan(0);
+    }
+    expect(prefetch(repo, PROMPT, pl, [], new Set(), 100).text).toBe("");
+    git("rm", "-q", "-f", "src/long.py"); git("commit", "-q", "-m", "short");
+  });
+
   it("does not follow a link that leaves the repo", async () => {
     const out = mkdtempSync(join(tmpdir(), "prefetch-out-"));
     writeFileSync(join(out, "leak.py"), "def sign_cookie_session_secret_key_rotated():\n    return 'outside'\n");
@@ -111,5 +125,8 @@ describe("definitions", () => {
     expect(names("a.rs", "pub(crate) fn walk(x: u8) -> bool {\n    x > 1\n}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n")).toEqual(["walk:1-3"]);
     expect(names("a.ts", "export async function load(): Promise<void> {\n  await x();\n}\nexport const LIMIT = 3;\n")).toEqual(["load:1-3", "LIMIT:4-4"]);
     expect(names("a.js", "app.set = function set(k, v) {\n  return k;\n};\n")).toEqual(["set:1-3"]);
+  });
+  it("a local variable is not a place: it would take the room of a function", () => {
+    expect(names("a.js", "function handle(req) {\n  var trust = req.app;\n  return trust;\n}\nvar top = 1;\n")).toEqual(["handle:1-4", "top:5-5"]);
   });
 });

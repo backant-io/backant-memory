@@ -11,6 +11,7 @@ import { OllamaClient } from "../ollama/client.js";
 import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
 import { readLatestSessionSummary, buildLastSessionSection, readStdin } from "./session-summary.js";
+import { warmUp } from "./prefetch.js";
 import { forgetInjected } from "./prompt-recall.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
 
@@ -178,9 +179,9 @@ if (isHookEntry("session-start-recall")) {
       const input = JSON.parse(raw || "{}") as { source?: string; session_id?: string };
       if (input.source === "compact" && input.session_id) forgetInjected(resolvePaths().dbDir, input.session_id);
     } catch { /* no hook input */ }
-    if (!wantsDigest()) process.exit(0);
-
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+    warmUp(cwd);
+    if (!wantsDigest()) process.exit(0);
 
     // Warm path: the always-on daemon answers /digest. That route now requires
     // the bearer token (it exposes memory content), so read the token file and

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -199,5 +199,40 @@ describe("daemon answer", () => {
     expect(JSON.parse(r.out).hookSpecificOutput.additionalContext).toContain("warm fact: caf\u00e9 \u6f22");
     const d = await run("session-start-recall", "{}", { daemon: await http({ digest: "warm digest" }) });
     expect(d.out).toBe("warm digest");
+  }, 20_000);
+});
+
+describe("code for the prompt, through the built hooks", () => {
+  const CODE = "export function sendColdEmail(lane: string) {\n  return postal.queue(lane);\n}\n";
+  const context = (r: Result) => (r.out ? JSON.parse(r.out).hookSpecificOutput : {});
+  beforeEach(() => {
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "mail.ts"), CODE);
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", ...a], { cwd: root, stdio: "ignore" });
+    git("init", "-q"); git("add", "src"); git("commit", "-q", "-m", "x");
+  });
+
+  it("comes with an empty store and no daemon: the first session in a repo has the benefit too", async () => {
+    expect(context(await run("prompt-recall", promptInput(PROMPT))).additionalContext).toContain("### src/mail.ts:1-3 sendColdEmail");
+  }, 20_000);
+
+  it("comes also when recall hangs", async () => {
+    const r = await run("prompt-recall", promptInput(PROMPT), { daemon: await silent(), ollama: await silent() });
+    expect(context(r).additionalContext).toContain("sendColdEmail");
+  }, 20_000);
+
+  it("is not repeated in a session, and comes again after a compaction removed it", async () => {
+    await run("prompt-recall", promptInput(PROMPT));
+    expect((await run("prompt-recall", promptInput(PROMPT))).out).not.toContain("sendColdEmail");
+    await run("session-start-recall", JSON.stringify({ source: "compact", session_id: "s1" }));
+    expect((await run("prompt-recall", promptInput(PROMPT))).out).toContain("sendColdEmail");
+  }, 30_000);
+
+  it("goes to a subagent behind its own prompt, and no field of the call is lost", async () => {
+    const call = { description: "find it", subagent_type: "general-purpose", model: "opus", prompt: PROMPT };
+    const r = await run("prompt-recall", JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s1", cwd: root, tool_name: "Agent", tool_input: call }));
+    const { updatedInput, permissionDecision } = context(r);
+    expect(updatedInput).toMatchObject({ ...call, prompt: expect.stringMatching(/^How does the postal lane send cold email\?\n\n[^]*sendColdEmail/) });
+    expect(permissionDecision).toBeUndefined();
   }, 20_000);
 });
