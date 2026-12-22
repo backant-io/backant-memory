@@ -33,6 +33,14 @@ describe("shouldRecallPrompt", () => {
   it("accepts a real task prompt", () => {
     expect(shouldRecallPrompt("fix the auth token refresh bug in oauth.ts")).toBe(true);
   });
+  it("skips text that Claude Code sends as a prompt, not what a user pasted", () => {
+    // WHY: 8,428 of 13,933 recalls in a real store had the end of a background task as the cue.
+    expect(shouldRecallPrompt("<task-notification>\n<summary>Background command \"Run the auth tests\" completed</summary>\n</task-notification>")).toBe(false);
+    expect(shouldRecallPrompt('<agent-message from="a1">The auth token refresh is fixed.</agent-message>')).toBe(false);
+    expect(shouldRecallPrompt("<bash-input>cat src/auth/oauth.ts</bash-input>")).toBe(false);
+    expect(shouldRecallPrompt("<pasted_content>TypeError in oauth.ts</pasted_content> why does this fail?")).toBe(true);
+    expect(shouldRecallPrompt('<cross-session-message from="x">Fix the auth token refresh.</cross-session-message>')).toBe(true);
+  });
 });
 
 describe("stashPrompt", () => {

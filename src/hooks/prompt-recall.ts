@@ -48,9 +48,16 @@ const TRIVIAL = new Set(["y", "yes", "no", "ok", "okay", "go", "continue", "proc
 /** "yes", "continue": the turn goes on with the question before. */
 const isTrivial = (prompt: string) => TRIVIAL.has(prompt.trim().toLowerCase().replace(/[.!]+$/, ""));
 
+/**
+ * Text that Claude Code sends as a prompt and the user did not write: the end of a
+ * background task, the report of a subagent, a shell command. In real use these were
+ * two of three recalls, and their rows stayed in the context of all later calls.
+ */
+export const isAutomatic = (prompt: string) => /^\s*<(?:task-notification|agent-message|bash-|local-command|command-|system-reminder)/.test(prompt);
+
 export function shouldRecallPrompt(prompt: string): boolean {
   const p = prompt.trim();
-  if (!p || p.startsWith("/") || p.startsWith("!")) return false;
+  if (!p || p.startsWith("/") || p.startsWith("!") || isAutomatic(p)) return false;
   if (p.length < MIN_PROMPT_CHARS) return false;
   if (isTrivial(p)) return false;
   return true;
@@ -248,7 +255,7 @@ if (isHookEntry("prompt-recall")) {
       const cue = cueFromPrompt(prompt);
       const paths = resolvePaths();
       // Also a prompt with no recall ("fix lint", "/commit"): it is the question of the next answer.
-      if (!isAgent && cue && !isTrivial(cue)) stashPrompt(paths.dbDir, sessionId, cue);
+      if (!isAgent && cue && !isTrivial(cue) && !isAutomatic(cue)) stashPrompt(paths.dbDir, sessionId, cue);
       if (!shouldRecallPrompt(prompt)) process.exit(0);
       const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
       const now = new Date();
