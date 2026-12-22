@@ -116,13 +116,17 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
  *
  * A handoff brief written by the daemon is prepended as the first section; a
  * store with no `handoff_brief` rows (any standalone install) adds nothing.
+ *
+ * `briefOnly` gives the handoff brief alone.
  */
 /**
- * Headless sessions (`claude -p`, the SDK: agents) get no digest. Per-prompt
- * recall brings what a task needs, and the digest is re-read on every turn
- * (eval 2026-12-11: without it single tasks used 61% fewer tokens than no
+ * Headless sessions (`claude -p`, the SDK: agents) get the handoff brief only.
+ * Per-prompt recall brings what a task needs, and the digest is re-read on every
+ * turn (eval 2026-12-11: without it single tasks used 61% fewer tokens than no
  * memory on memory-relevant tasks, against 57% with it, and control tasks no
- * longer cost more). Interactive sessions keep it for the resume brief.
+ * longer cost more). The brief stays: only an agent daemon writes one, for a
+ * headless agent that continues an epic after a reset, and it holds what not to
+ * try again. A store without a daemon has no brief, so it costs nothing there.
  */
 export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
   return !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk");
@@ -131,7 +135,15 @@ export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
 export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
+  briefOnly = false,
 ): Promise<string> {
+  let handoffSection = "";
+  try {
+    handoffSection = buildHandoffSection(await readLatestHandoffBrief(server.db));
+  } catch {
+    /* no handoff yet — inject only the recall digest */
+  }
+  if (briefOnly) return handoffSection;
   const taskState = await readActiveTaskState(server.db);
   const cues = chooseCues(taskState);
   const hits: RecallHit[] = [];
@@ -148,12 +160,6 @@ export async function buildDigestForCwd(
     } catch {
       /* skip a cue that errors (e.g. embedder unavailable) */
     }
-  }
-  let handoffSection = "";
-  try {
-    handoffSection = buildHandoffSection(await readLatestHandoffBrief(server.db));
-  } catch {
-    /* no handoff yet — inject only the recall digest */
   }
   // The deterministic per-session summary written by the PreCompact/SessionEnd
   // hook: the "what was I doing" bridge for repos with no kairos epic.
@@ -181,7 +187,7 @@ if (isHookEntry("session-start-recall")) {
     } catch { /* no hook input */ }
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
     warmUp(cwd);
-    if (!wantsDigest()) process.exit(0);
+    const briefOnly = !wantsDigest();
 
     // Warm path: the always-on daemon answers /digest. That route now requires
     // the bearer token (it exposes memory content), so read the token file and
@@ -190,7 +196,7 @@ if (isHookEntry("session-start-recall")) {
     try {
       const paths = resolvePaths();
       const token = readFileSync(paths.tokenPath, "utf8").trim();
-      const { digest } = await daemonGet<{ digest?: string }>(paths.port, `/digest?cwd=${encodeURIComponent(cwd)}`, token, 800);
+      const { digest } = await daemonGet<{ digest?: string }>(paths.port, `/digest?cwd=${encodeURIComponent(cwd)}${briefOnly ? "&brief=1" : ""}`, token, 800);
       if (digest) process.stdout.write(digest);
       process.exit(0);
     } catch {
@@ -209,7 +215,7 @@ if (isHookEntry("session-start-recall")) {
       });
       const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
       const embedder = new Embedder({ client, model: paths.embeddingModel });
-      const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder });
+      const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder }, briefOnly);
       if (digest) process.stdout.write(digest);
     } catch {
       /* never block session start */

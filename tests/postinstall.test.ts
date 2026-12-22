@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderPlist } from "../src/daemon/launchd.js";
+import { parsePlistSettings, renderPlist } from "../src/daemon/launchd.js";
 
 const PKGROOT = process.cwd();
 const POSTINSTALL = join(PKGROOT, "dist", "postinstall.js");
@@ -118,12 +118,16 @@ describe("dist/postinstall.js ownership guard", () => {
     const xml = renderPlist({
       nodePath: process.execPath,
       cliPath: join(PKGROOT, "dist", "cli.js"),
-      port: 41414,
+      port: 45999,
       logDir: join(PKGROOT, "logs"),
+      home: "/data/a & b",
     });
     const r = runPostinstall(xml);
     try {
       expect(r.stderr).toContain("service refreshed");
+      // WHY: npm runs this without the shell that ran install. The service went back
+      // to the default port and to the default store.
+      expect(parsePlistSettings(r.plist!)).toEqual({ port: 45999, home: "/data/a & b" });
       expect(r.launchctl).toContain("bootstrap");
       expect(r.launchctl).toContain("kickstart");
       expect(r.status).toBe(0);

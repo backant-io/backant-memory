@@ -6,12 +6,16 @@ Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on
 
 Upgrade notes:
 
-- `serve` and the shell verbs now use `BACKANT_MEMORY_HOME`. 0.4.1 ignored it and wrote to `~/.claude/kairos/memory`. If you set this variable, the rows that `serve` and the shell verbs wrote before do not show. To keep them, remove the variable, or close all sessions and move the `ns-*.db*` files to `$BACKANT_MEMORY_HOME/memory` (a file with the same name there holds only session summaries from the 0.4.1 hooks).
-- A github.com remote with a user name or token in the URL, with `http://` or with a trailing slash is now `owner/repo`. Rows that 0.4.1 wrote for such a checkout stay in `ns-__local__.db`.
+- Run `backant-memory install` after the update. It adds the new PreToolUse hook, and with `BACKANT_MEMORY_HOME` set it gives this folder to the service.
+- `serve`, the shell verbs and `install` now use `BACKANT_MEMORY_HOME`. 0.4.1 ignored it and wrote to `~/.claude/kairos/memory`. If you set this variable, the rows from before do not show until you move them: see "Move your memories to another data home" in the README.
+- Each repo without a github.com origin has its own memory. In 0.4.1 all of them shared one, and each saw the rows of the others. Old rows go to the repo that their sources name with a full path. The others stay in the store and do not show: `backant-memory adopt` lists them, `backant-memory adopt --all` or `adopt <id>` gives them to the repo of the folder.
+- A github.com remote with a user name or token in the URL, with `http://` or with a trailing slash is now `owner/repo`. Rows that 0.4.1 wrote for such a checkout stay in `ns-__local__.db`, and `adopt` copies them.
 
 Changes:
 
-- The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get no digest and no handoff brief.
+- The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get only the handoff brief.
+- A PreToolUse hook on the Agent tool gives a subagent the recall for its own prompt.
+- `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
 - Recall on each prompt shows up to 900 characters and 3 cited files per hit.
 - `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings.
 - The daemon no longer stops after its first `/digest` request.

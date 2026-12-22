@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { resolvePaths } from "./paths.js";
 import { buildMemoryContext } from "./memory/context.js";
 import { openMemoryDb, type MemoryDb } from "./memory/libsql-db.js";
-import { deriveIdentity, readOrigin } from "./memory/repo-identity.js";
+import { deriveIdentity, readOrigin, SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
+import { copyRows, giveRows, oldLocalRows, type OldRow } from "./memory/local-rows.js";
 import { Embedder } from "./ollama/embeddings.js";
 import { OllamaClient } from "./ollama/client.js";
 import { recall, type RecallHit } from "./tools/memory/recall.js";
@@ -64,7 +67,7 @@ export async function openCliStore(cwd: string = process.cwd()): Promise<CliStor
   );
   const override = process.env.BACKANT_MEMORY_DB;
   if (override) {
-    const repo = deriveIdentity(readOrigin(cwd)).repoKey;
+    const repo = deriveIdentity(readOrigin(cwd), cwd).repoKey;
     const db = await openMemoryDb({ localPath: override, repo });
     return { db, repo, embedder };
   }
@@ -99,7 +102,7 @@ export function humanAge(iso: string | undefined, nowMs: number = Date.now()): s
 }
 
 /** One JSON object per line, carrying exactly the five fields the skill documents. */
-export function recallLines(hits: RecallHit[], nowMs: number = Date.now()): string[] {
+export function recallLines(hits: Pick<RecallHit, "id" | "tier" | "type" | "content" | "created" | "last_reinforced">[], nowMs: number = Date.now()): string[] {
   return hits.map((h) =>
     JSON.stringify({
       id: h.id,
@@ -224,6 +227,27 @@ export async function runEpisode(
     },
   });
   return { id: written.id, weight: written.weight };
+}
+
+/**
+ * Rows that 0.4.1 wrote for a repo without a github.com origin and that name no
+ * repo. Without ids and `all`: list them. With them: they belong to this repo now.
+ */
+export async function runAdopt(store: CliStore, opts: { ids?: string[]; all?: boolean }, dbDir = resolvePaths().dbDir): Promise<{ rows: OldRow[]; adopted: number | null }> {
+  const file = join(dbDir, `ns-${SHARED_LOCAL_KEY}.db`);
+  if (!existsSync(file)) return { rows: [], adopted: opts.all || opts.ids?.length ? 0 : null };
+  const old = await openMemoryDb({ localPath: file, repo: SHARED_LOCAL_KEY });
+  try {
+    const rows = await oldLocalRows(old);
+    if (!opts.all && !opts.ids?.length) return { rows, adopted: null };
+    const unknown = (opts.ids ?? []).filter((id) => !rows.some((r) => r.id === id));
+    if (unknown.length) throw new Error(`no older row without a repo has the id ${unknown.join(", ")}`);
+    const chosen = opts.all ? rows : rows.filter((r) => opts.ids!.includes(r.id));
+    const fileOf = async (db: MemoryDb) => (await db.get<{ file: string }>("PRAGMA database_list"))?.file;
+    if ((await fileOf(store.db)) === (await fileOf(old))) await giveRows(old, chosen.map((r) => r.id), store.repo);
+    else await copyRows(store.db, chosen, store.repo);
+    return { rows: chosen, adopted: chosen.length };
+  } finally { await old.close(); }
 }
 
 /** Free text outside `memory`. An edge keeps its row and loses the reason; the others lose the row. */

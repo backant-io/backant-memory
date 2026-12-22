@@ -225,6 +225,18 @@ program.command("episode")
     })));
   });
 
+program.command("adopt")
+  .description("older rows of repos without a github.com origin that name no repo: list them, or give them to the repo of this folder")
+  .argument("[ids...]", "the ids that belong to this repo; with none, list the rows")
+  .option("--all", "all of them belong to this repo")
+  .action(async (ids, opts) => {
+    const { openCliStore, runAdopt, recallLines } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    const { rows, adopted } = await runAdopt(store, { ids, all: opts.all });
+    if (adopted === null) for (const l of recallLines(rows)) console.log(l);
+    else console.log(JSON.stringify({ repo: store.repo, adopted }));
+  });
+
 program.command("forget")
   .description("delete a memory for good, with its vector, search row, history and edges")
   .argument("[id]", "the id a recall printed")

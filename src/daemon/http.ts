@@ -43,7 +43,7 @@ export async function startHttpDaemon(opts: DaemonOptions) {
       // both open the store repo-scoped to ?cwd — one daemon, many repos.
       const openStoreForCwd = async (cwd: string): Promise<MemoryDb> => {
         const origin = readOrigin(cwd);
-        const key = deriveIdentity(origin).repoKey;
+        const key = deriveIdentity(origin, cwd).repoKey;
         let db = digestDbCache.get(key);
         if (!db) {
           const ctx = await buildMemoryContext({
@@ -68,7 +68,7 @@ export async function startHttpDaemon(opts: DaemonOptions) {
           const cwd = url.searchParams.get("cwd") ?? "/";
           const db = await openStoreForCwd(cwd);
           const { buildDigestForCwd } = await import("../hooks/session-start-recall.js");
-          digest = await buildDigestForCwd(cwd, { db, embedder: opts.server.embedder });
+          digest = await buildDigestForCwd(cwd, { db, embedder: opts.server.embedder }, url.searchParams.has("brief"));
         } catch {
           /* digest must never break session start */
         }

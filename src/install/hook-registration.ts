@@ -12,12 +12,18 @@ export interface RegisterHookOptions {
   matcher?: string;
 }
 
+/** The commands that settings.json runs on an event. */
+export function commandsOf(hooks: unknown, event: string): string[] {
+  const entries = (hooks as Record<string, unknown> | undefined)?.[event];
+  return (Array.isArray(entries) ? entries : []).flatMap((e) => (Array.isArray(e?.hooks) ? e.hooks : [])).map((h) => String(h?.command ?? ""));
+}
+
 export function registerHook(settingsPath: string, command: string, opts: RegisterHookOptions = {}): void {
   const event = opts.event ?? "SessionStart";
   const j = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
   j.hooks = j.hooks ?? {};
   j.hooks[event] = j.hooks[event] ?? [];
-  const present = JSON.stringify(j.hooks[event]).includes(command);
+  const present = commandsOf(j.hooks, event).some((c) => c.includes(command));
   if (!present) {
     const hook: Record<string, unknown> = { type: "command", command };
     if (opts.timeout !== undefined) hook.timeout = opts.timeout;
@@ -27,17 +33,21 @@ export function registerHook(settingsPath: string, command: string, opts: Regist
 }
 
 /** Remove every hook whose command contains `commandSubstring` from `event`, or
- *  from every event when `event` is omitted. Empty event arrays are dropped. */
-export function unregisterHook(settingsPath: string, commandSubstring: string, event?: HookEvent): void {
+ *  from every event when `event` is omitted. Empty event arrays are dropped.
+ *  A command that contains `keep` stays. */
+export function unregisterHook(settingsPath: string, commandSubstring: string, event?: HookEvent, keep?: string): void {
   if (!existsSync(settingsPath)) return;
   const j = JSON.parse(readFileSync(settingsPath, "utf8"));
   if (!j.hooks) return;
   const events = event ? [event] : Object.keys(j.hooks);
   for (const ev of events) {
     if (!Array.isArray(j.hooks[ev])) continue;
-    j.hooks[ev] = j.hooks[ev]
-      .map((entry: any) => ({ ...entry, hooks: (entry.hooks ?? []).filter((h: any) => !String(h.command ?? "").includes(commandSubstring)) }))
-      .filter((entry: any) => entry.hooks.length > 0);
+    const remove = (h: any) => String(h?.command ?? "").includes(commandSubstring) && !(keep && h.command.includes(keep));
+    j.hooks[ev] = j.hooks[ev].flatMap((entry: any) => {
+      if (!Array.isArray(entry?.hooks) || !entry.hooks.some(remove)) return [entry];
+      const hooks = entry.hooks.filter((h: any) => !remove(h));
+      return hooks.length ? [{ ...entry, hooks }] : [];
+    });
     if (j.hooks[ev].length === 0) delete j.hooks[ev];
   }
   writeFileSync(settingsPath, JSON.stringify(j, null, 2) + "\n");

@@ -9,7 +9,9 @@ import { createClient } from "@libsql/client";
 import { FAIL_FAST, openMemoryDb } from "../../src/memory/libsql-db.js";
 import { recall } from "../../src/tools/memory/recall.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
-import { workerInput } from "../../src/hooks/capture.js";
+import { takeTask, workerInput } from "../../src/hooks/capture.js";
+import { stashPrompt } from "../../src/hooks/prompt-recall.js";
+import { deriveIdentity } from "../../src/memory/repo-identity.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
 
 // WHY: the user waits for these processes on each prompt, file read and session
@@ -55,12 +57,13 @@ interface Ports { daemon?: number; ollama?: number }
 interface Result { code: number | null; out: string; ms: number }
 
 /** `input` null: stdin stays open. */
-function run(hook: string, input: string | null, ports: Ports = {}): Promise<Result> {
+function run(hook: string, input: string | null, ports: Ports = {}, env: Record<string, string> = {}): Promise<Result> {
   return new Promise((resolve) => {
     const vars = {
       PATH: process.env.PATH, HOME: root, BACKANT_MEMORY_HOME: home, CLAUDE_PROJECT_DIR: root,
       BACKANT_MEMORY_PORT: String(ports.daemon ?? DOWN),
       BACKANT_MEMORY_OLLAMA_URL: `http://127.0.0.1:${ports.ollama ?? DOWN}`,
+      ...env,
     };
     const t0 = performance.now();
     const p = spawn(process.execPath, [join(process.cwd(), "dist/hooks", `${hook}.js`)], { cwd: root, env: vars, stdio: ["pipe", "pipe", "ignore"] });
@@ -102,9 +105,10 @@ async function allHarmless(ports: Ports): Promise<void> {
   rs.forEach((r, i) => expectHarmless(HOOKS[i]![0], r, HOOKS[i]![2], startMs));
 }
 
+const localKey = () => deriveIdentity(null, root).repoKey;
 const dbPath = () => join(home, "memory", "ns-__local__.db");
 async function seed(): Promise<void> {
-  const db = await openMemoryDb({ localPath: dbPath(), repo: "__local__" });
+  const db = await openMemoryDb({ localPath: dbPath(), repo: localKey() });
   const embedder = { embed: async () => new Float32Array(VEC) } as unknown as Embedder;
   await writeStm({ db, embedder, input: { type: "observation", content: FACT, sources: ["src/mail.ts"] } });
   await db.close();
@@ -128,7 +132,7 @@ describe("hooks with a broken part", () => {
     const tx = await holder.transaction("write");
     try {
       await allHarmless({ ollama: await ollama() });
-      const db = await openMemoryDb({ localPath: dbPath(), repo: "__local__", ...FAIL_FAST });
+      const db = await openMemoryDb({ localPath: dbPath(), repo: localKey(), ...FAIL_FAST });
       const embedder = { embed: async () => new Float32Array(VEC) } as unknown as Embedder;
       const t0 = performance.now();
       expect((await recall({ db, embedder, input: { cue: PROMPT } })).map((h) => h.content)).toEqual([FACT]);
@@ -190,11 +194,71 @@ describe("hooks with unusual input", () => {
     const s = workerInput({ session_id: "s1", cwd: root, last_assistant_message: "\u6f22\n".repeat(200_000) });
     expect(Buffer.byteLength(s)).toBeLessThan(128 * 1024);
   });
+});
 
-  it("the worker still knows that the work was of a subagent: without it the row gets the question of the main session", () => {
-    const sub = { hook_event_name: "SubagentStop", agent_type: "Explore", agent_transcript_path: "/t.jsonl", session_id: "s1", cwd: root, last_assistant_message: "x" };
-    expect(JSON.parse(workerInput(sub))).toEqual(sub);
-  });
+describe("capture pairs a question with its own answer", () => {
+  const stop = (extra: object = {}) => JSON.stringify({ hook_event_name: "Stop", session_id: "s1", cwd: root, last_assistant_message: ANSWER, ...extra });
+  /** The row that the detached worker stores. */
+  async function stored(): Promise<string> {
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try {
+        const db = await openMemoryDb({ localPath: dbPath(), repo: localKey(), ...FAIL_FAST });
+        const row = await db.get<{ content: string }>("SELECT content FROM memory");
+        await db.close();
+        if (row) return row.content;
+      } catch { /* the worker holds the lock */ }
+    }
+    return "";
+  }
+
+  it("when the next prompt comes before the worker starts", async () => {
+    // WHY: the worker read the stash after the session went on, so the answer got the next question.
+    const ports = { ollama: await ollama() };
+    await run("prompt-recall", promptInput("QUESTION ONE: where is the mail sent?"), ports);
+    await run("capture", stop(), ports);
+    stashPrompt(join(home, "memory"), "s1", "QUESTION TWO: rename the login button");
+    expect(await stored()).toMatch(/^Q: QUESTION ONE/);
+  }, 20_000);
+
+  it("for a subagent: its own question, and the main agent keeps its question", async () => {
+    // WHY: the worker did not get the event name, so a subagent's answer took the main question.
+    const ports = { ollama: await ollama() };
+    const transcript = join(root, "agent.jsonl");
+    writeFileSync(transcript, JSON.stringify({ type: "user", message: { content: "SUBAGENT QUESTION" } }));
+    stashPrompt(join(home, "memory"), "s1", "MAIN QUESTION");
+    await run("capture", stop({ hook_event_name: "SubagentStop", agent_type: "general-purpose", agent_transcript_path: transcript }), ports);
+    expect(await stored()).toMatch(/^Q: SUBAGENT QUESTION/);
+    expect(takeTask(join(home, "memory"), { session_id: "s1" })?.prompt).toBe("MAIN QUESTION");
+  }, 20_000);
+
+  it("a question is used one time, and a prompt with no recall is a question too", async () => {
+    const task = () => takeTask(join(home, "memory"), { session_id: "s1" })?.prompt;
+    await run("prompt-recall", promptInput(PROMPT));
+    expect(task()).toBe(PROMPT);
+    await run("prompt-recall", promptInput("yes"));
+    expect(task()).toBeNull(); // not the question before
+    await run("prompt-recall", promptInput(PROMPT)); // stopped by the user: no answer
+    await run("prompt-recall", promptInput("fix lint"));
+    expect(task()).toBe("fix lint");
+  }, 20_000);
+});
+
+describe("headless session start", () => {
+  it("gives the handoff brief and nothing else", async () => {
+    // WHY: only an agent daemon writes a brief, for a headless agent that continues
+    // an epic. Without it that agent does the failed work again. The digest stays out.
+    await seed();
+    const db = await openMemoryDb({ localPath: dbPath(), repo: localKey() });
+    const brief = { active_epic: "EPIC-7", last_completed_step: "a", next_action: "b", working_set: [], blockers: [], do_not_redo: ["the cache"] };
+    await db.run("INSERT INTO memory (id, repo, tier, type, content, sources, weight, created, last_reinforced) VALUES ('hb_1', ?, 'ltm', 'handoff_brief', ?, '[]', 1.0, '2026-01-01', '2026-01-01')", [localKey(), JSON.stringify(brief)]);
+    await db.close();
+    const ports = { ollama: await ollama() };
+    const headless = await run("session-start-recall", "{}", ports, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+    expect(headless.out).toMatch(/^## Handoff[^]*EPIC-7[^]*the cache$/);
+    const interactive = await run("session-start-recall", "{}", ports, { CLAUDE_CODE_ENTRYPOINT: "cli" });
+    expect(interactive.out).toMatch(/EPIC-7[^]*## Project memory/);
+  }, 20_000);
 });
 
 describe("daemon answer", () => {

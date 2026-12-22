@@ -1,12 +1,13 @@
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync } from "node:fs";
+import { defaultHome, resolvePaths } from "../paths.js";
 import { ensureToken } from "../daemon/token.js";
 import { installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
 import { upsertManagedBlock, removeManagedBlock } from "./claude-md.js";
-import { registerHook, unregisterHook, assertCompactWindow, setCompactWindow } from "./hook-registration.js";
+import { registerHook, unregisterHook, type HookEvent, assertCompactWindow, setCompactWindow } from "./hook-registration.js";
 import { installSkill } from "./skill-install.js";
 
 export interface InstallOptions {
@@ -37,12 +38,24 @@ export interface InstallReport {
 // In dev/vitest bundleDir is src/install — fine, tests inject all paths.
 const bundleDir = dirname(fileURLToPath(import.meta.url));
 const defaultAssetDir = () => join(bundleDir, "../assets");
-const defaultHookPath = () => join(bundleDir, "hooks/session-start-recall.js");
-const defaultPromptRecallHookPath = () => join(bundleDir, "hooks/prompt-recall.js");
-const defaultSessionSummaryHookPath = () => join(bundleDir, "hooks/session-summary.js");
 /** SessionEnd's default hook budget is 1.5s total; the summary hook hands off to
  *  a detached worker immediately, but give it headroom to spawn. Seconds. */
 const SESSION_SUMMARY_HOOK_TIMEOUT_S = 20;
+/** The hooks that install writes, uninstall removes and doctor checks. capture.js is not one of them. */
+export const HOOKS: { event: HookEvent; file: string; what: string; timeout?: number; matcher?: string }[] = [
+  { event: "SessionStart", file: "session-start-recall", what: "digest" },
+  // Ambient recall: every prompt is a cue (no model judgment needed).
+  { event: "UserPromptSubmit", file: "prompt-recall", what: "auto-recall" },
+  // A subagent gets no UserPromptSubmit: add the recall to its prompt. "Task" is the old tool name.
+  { event: "PreToolUse", file: "prompt-recall", what: "subagent recall", matcher: "Agent|Task" },
+  // Close the write side: a deterministic session summary at compaction and exit.
+  { event: "PreCompact", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },
+  { event: "SessionEnd", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },
+];
+/** The part of a command that says that the hook is ours, for each install path. */
+const PACKAGE_HOOKS = "backant-memory/dist/hooks/";
+// A shell runs the command: a path with a space needs quotes.
+const quote = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 export const defaultCliPath = () => join(bundleDir, "cli.js");
 // The executable stdio shim (#!/usr/bin/env node → dist/cli.js). Absolute and
 // upgrade-stable: Claude Code spawns it directly as `<binPath> serve`.
@@ -51,7 +64,8 @@ export const defaultBinPath = () => join(bundleDir, "../bin/backant-memory.js");
 export async function runInstall(o: InstallOptions = {}): Promise<InstallReport> {
   // A wrong value must stop the install before it changes a file.
   if (o.compactWindow !== undefined) assertCompactWindow(o.compactWindow);
-  const home = o.home ?? join(homedir(), ".claude/kairos");
+  // Absolute: launchd starts the service in another folder.
+  const home = resolve(o.home ?? resolvePaths().home);
   const claudeDir = o.claudeDir ?? join(homedir(), ".claude");
   const claudeJsonPath = o.claudeJsonPath ?? join(homedir(), ".claude.json");
   const assetDir = o.assetDir ?? defaultAssetDir();
@@ -66,6 +80,8 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
     launchAgentsDir: o.launchAgentsDir,
     logDir: o.logDir,
     cliPath: o.cliPath ?? defaultCliPath(),
+    // launchd does not see the environment of the shell.
+    home: home === defaultHome() ? undefined : home,
   });
   // Claude Code is registered over STDIO: each session spawns `backant-memory
   // serve`, which resolves the repo-scoped store for its own cwd (isolation +
@@ -83,14 +99,12 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   installSkill(join(claudeDir, "skills"), assetDir);
   if (!o.noHook) {
     const settings = join(claudeDir, "settings.json");
-    registerHook(settings, `${process.execPath} ${defaultHookPath()}`);
-    // Ambient recall: every prompt is a cue (no model judgment needed).
-    registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "UserPromptSubmit" });
-    // A subagent gets no UserPromptSubmit: add the recall to its prompt. "Task" is the old tool name.
-    registerHook(settings, `${process.execPath} ${defaultPromptRecallHookPath()}`, { event: "PreToolUse", matcher: "Agent|Task" });
-    // Close the write side: a deterministic session summary at compaction and exit.
-    registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "PreCompact", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
-    registerHook(settings, `${process.execPath} ${defaultSessionSummaryHookPath()}`, { event: "SessionEnd", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S });
+    for (const { event, file, timeout, matcher } of HOOKS) {
+      const command = `${quote(process.execPath)} ${quote(join(bundleDir, `hooks/${file}.js`))}`;
+      // Another node version or npm prefix wrote another command: the hook would run two times.
+      unregisterHook(settings, `${PACKAGE_HOOKS}${file}.js`, event, command);
+      registerHook(settings, command, { event, timeout, matcher });
+    }
   }
   if (o.compactWindow !== undefined) setCompactWindow(join(claudeDir, "settings.json"), o.compactWindow);
   return { token, port, url };
@@ -102,8 +116,6 @@ export async function runUninstall(o: InstallOptions = {}): Promise<void> {
   await uninstallService({ exec: o.exec, launchAgentsDir: o.launchAgentsDir });
   unregisterMcpServer({ claudeJsonPath });
   removeManagedBlock(join(claudeDir, "CLAUDE.md"));
-  unregisterHook(join(claudeDir, "settings.json"), "session-start-recall");
-  unregisterHook(join(claudeDir, "settings.json"), "hooks/prompt-recall");
-  unregisterHook(join(claudeDir, "settings.json"), "hooks/session-summary");
+  for (const { event, file } of HOOKS) unregisterHook(join(claudeDir, "settings.json"), `hooks/${file}`, event);
   // skill dir left in place on purpose: harmless, and removal risks deleting user edits
 }

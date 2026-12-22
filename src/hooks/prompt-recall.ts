@@ -45,11 +45,14 @@ const INJECTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SKIP_TYPES = new Set(["handoff_brief", "task_state", "session_summary"]);
 const TRIVIAL = new Set(["y", "yes", "no", "ok", "okay", "go", "continue", "proceed", "next", "thanks", "thank you", "done", "sure"]);
 
+/** "yes", "continue": the turn goes on with the question before. */
+const isTrivial = (prompt: string) => TRIVIAL.has(prompt.trim().toLowerCase().replace(/[.!]+$/, ""));
+
 export function shouldRecallPrompt(prompt: string): boolean {
   const p = prompt.trim();
   if (!p || p.startsWith("/") || p.startsWith("!")) return false;
   if (p.length < MIN_PROMPT_CHARS) return false;
-  if (TRIVIAL.has(p.toLowerCase().replace(/[.!]+$/, ""))) return false;
+  if (isTrivial(p)) return false;
   return true;
 }
 
@@ -128,8 +131,14 @@ export function stashPrompt(dir: string, sessionId: string, prompt: string): voi
   } catch { /* best-effort */ }
 }
 
-export function readStashedPrompt(dir: string, sessionId: string): string | null {
-  try { return readFileSync(promptStashPath(dir, sessionId), "utf8"); } catch { return null; }
+/** Read the question and remove it: one question belongs to one answer. */
+export function takeStashedPrompt(dir: string, sessionId: string): string | null {
+  try {
+    const p = promptStashPath(dir, sessionId);
+    const prompt = readFileSync(p, "utf8");
+    rmSync(p, { force: true });
+    return prompt;
+  } catch { return null; }
 }
 
 // ---- per-session injected-id memory -------------------------------------------
@@ -235,12 +244,13 @@ if (isHookEntry("prompt-recall")) {
       const isAgent = input.hook_event_name === "PreToolUse";
       const call = isAgent ? agentCall(input) : null;
       const prompt = (isAgent ? call?.prompt : input.prompt) ?? "";
-      if (!shouldRecallPrompt(prompt)) process.exit(0);
-      const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
       const sessionId = input.session_id ?? "unknown";
       const cue = cueFromPrompt(prompt);
       const paths = resolvePaths();
-      if (!call) stashPrompt(paths.dbDir, sessionId, cue);
+      // Also a prompt with no recall ("fix lint", "/commit"): it is the question of the next answer.
+      if (!isAgent && cue && !isTrivial(cue)) stashPrompt(paths.dbDir, sessionId, cue);
+      if (!shouldRecallPrompt(prompt)) process.exit(0);
+      const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
       const now = new Date();
       // A subagent starts with an empty context: what the main session saw is new to it.
       const seen = call ? new Set<string>() : readInjected(paths.dbDir, sessionId);

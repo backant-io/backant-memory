@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runInstall } from "../src/install/installer.js";
+import { HOOKS, runInstall, runUninstall } from "../src/install/installer.js";
+import { commandsOf } from "../src/install/hook-registration.js";
+import { parsePlistSettings } from "../src/daemon/launchd.js";
+import { hookChecks } from "../src/doctor.js";
 
 describe("runInstall", () => {
   it("wires token, plist, mcp registration, CLAUDE.md, skill, hook — idempotently", async () => {
@@ -75,5 +78,69 @@ describe("runInstall", () => {
     })).rejects.toThrow(/>= 100000/);
     expect(exec).not.toHaveBeenCalled();
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  const isolated = (root: string) => ({
+    claudeDir: join(root, ".claude"), claudeJsonPath: join(root, ".claude.json"), launchAgentsDir: join(root, "LaunchAgents"),
+    logDir: join(root, "Logs"), assetDir: join(process.cwd(), "assets"), exec: async () => ({ stdout: "", code: 0 }),
+  });
+
+  it("puts the token and the service in BACKANT_MEMORY_HOME", async () => {
+    // WHY: the hooks read the token from this home and got none, so each prompt used
+    // the slow path, and the daemon answered from the default store.
+    const root = mkdtempSync(join(tmpdir(), "inst-"));
+    vi.stubEnv("BACKANT_MEMORY_HOME", join(root, "data"));
+    try { await runInstall(isolated(root)); } finally { vi.unstubAllEnvs(); }
+    expect(existsSync(join(root, "data/memory/.backant-memory-token"))).toBe(true);
+    const plist = join(root, "LaunchAgents", "io.backant.memory.plist");
+    expect(parsePlistSettings(readFileSync(plist, "utf8")).home).toBe(join(root, "data"));
+    vi.stubEnv("BACKANT_MEMORY_HOME", "");
+    vi.stubEnv("HOME", root); // the default home, not the one of the developer
+    try { await runInstall(isolated(root)); } finally { vi.unstubAllEnvs(); }
+    expect(parsePlistSettings(readFileSync(plist, "utf8")).home).toBeUndefined();
+  });
+
+  it("an update adds the new hook, replaces the entries of an older path and keeps foreign hooks", async () => {
+    // WHY: with another node version or npm prefix the command text differs, so each
+    // hook was added again and ran two times for each prompt.
+    const root = mkdtempSync(join(tmpdir(), "inst-"));
+    const old = (f: string) => ({ hooks: [{ type: "command", command: `/old/node /old/lib/node_modules/backant-memory/dist/hooks/${f}.js` }] });
+    const mine = { matcher: "Bash", hooks: [{ type: "command", command: "my-guard" }] };
+    const odd = { matcher: "Write" };
+    mkdirSync(join(root, ".claude"));
+    const settings = join(root, ".claude/settings.json");
+    writeFileSync(settings, JSON.stringify({ model: "opus", hooks: {
+      SessionStart: [old("session-start-recall")], UserPromptSubmit: [old("prompt-recall")], PreToolUse: [mine, odd],
+      PreCompact: [old("session-summary")], SessionEnd: [old("session-summary")],
+    } }));
+    const o = { ...isolated(root), home: join(root, "h") };
+    await runInstall(o);
+    await runInstall(o);
+    const read = () => JSON.parse(readFileSync(settings, "utf8"));
+    expect(readFileSync(settings, "utf8")).not.toContain("/old/node");
+    for (const { event, file } of HOOKS) expect(commandsOf(read().hooks, event).filter((c) => c.includes(file)), event).toHaveLength(1);
+    await runUninstall(o);
+    expect(read()).toEqual({ model: "opus", hooks: { PreToolUse: [mine, odd] } });
+  });
+});
+
+describe("doctor hook checks", () => {
+  // WHY: the check looked for a name in the full text: a hook on one event passed for
+  // all events, and a hook whose file is gone or that runs two times passed too.
+  it("wants each event to run its hook one time, from a file that exists", () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "doc tor-")), "hooks");
+    mkdirSync(dir);
+    const entry = (f: string, d = dir) => ({ hooks: [{ command: `/usr/bin/node "${d}/${f}.js"` }] });
+    for (const f of ["session-start-recall", "prompt-recall", "session-summary"]) writeFileSync(join(dir, `${f}.js`), "");
+    const good = {
+      SessionStart: [entry("session-start-recall")], UserPromptSubmit: [entry("prompt-recall")], PreToolUse: [entry("prompt-recall")],
+      PreCompact: [entry("session-summary")], SessionEnd: [entry("session-summary")],
+    };
+    const failed = (hooks: unknown) => hookChecks(hooks).filter(([, ok]) => !ok).map(([name]) => name.split(" ")[1]);
+    expect(failed(good)).toEqual([]);
+    expect(failed(undefined)).toHaveLength(5);
+    expect(failed({ ...good, PreToolUse: [] })).toEqual(["PreToolUse"]);
+    expect(failed({ ...good, SessionEnd: [entry("session-summary", "/gone/hooks")] })).toEqual(["SessionEnd"]);
+    expect(failed({ ...good, UserPromptSubmit: [entry("prompt-recall"), entry("prompt-recall")] })).toEqual(["UserPromptSubmit"]);
   });
 });

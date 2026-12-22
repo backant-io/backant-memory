@@ -8,7 +8,7 @@ import { redact } from "../memory/redact.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
-import { readStashedPrompt } from "./prompt-recall.js";
+import { takeStashedPrompt } from "./prompt-recall.js";
 import { isAgentOrder, neutralize } from "../memory/neutralize.js";
 import { anchors, type Citation } from "../memory/staleness.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -102,7 +102,7 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
  * stashed prompt belongs to the main agent. The rows and the code that our PreToolUse
  * hook added are removed, or a row would store them again.
  */
-export function subagentTask(transcript: string, cwd: string): { prompt: string | null; reads: string[] } {
+export function subagentTask(transcript: string, cwd: string): Task {
   let prompt: string | null = null;
   const reads = new Set<string>();
   for (const line of transcript.split("\n")) {
@@ -119,22 +119,20 @@ export function subagentTask(transcript: string, cwd: string): { prompt: string 
   return { prompt, reads: [...reads] };
 }
 
-interface StopInput { agent_type?: string; agent_transcript_path?: string; session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
+interface Task { prompt: string | null; reads: string[] }
+interface StopInput { task?: Task; agent_type?: string; agent_transcript_path?: string; session_id?: string; cwd?: string; last_assistant_message?: string; stop_hook_active?: boolean; hook_event_name?: string; tool_name?: string; tool_input?: Record<string, unknown> }
 
 async function work(input: StopInput): Promise<void> {
   if (input.stop_hook_active || !input.last_assistant_message) return;
   const paths = resolvePaths();
-  const sid = input.session_id ?? "unknown";
   const cwd = input.cwd ?? process.cwd();
-  let task: { prompt: string | null; reads: string[] };
+  let task: Task = input.task ?? { prompt: null, reads: [] };
   if (input.hook_event_name === "SubagentStop") {
     // No type: an internal agent of Claude Code. A fork: its transcript starts with the parent's prompt.
     if (!input.agent_type || input.agent_type === "fork") return;
     let transcript = "";
     try { transcript = readFileSync(input.agent_transcript_path ?? "", "utf8"); } catch { /* session not saved */ }
     task = subagentTask(transcript, cwd);
-  } else {
-    task = { prompt: readStashedPrompt(paths.dbDir, sid), reads: takeReads(paths.dbDir, sid) };
   }
   const row = buildCapture(task.prompt, input.last_assistant_message, task.reads);
   if (!row) return;
@@ -145,10 +143,24 @@ async function work(input: StopInput): Promise<void> {
   await ctx.db.close();
 }
 
+/**
+ * Question and files of the turn that ends now. The hook itself takes them, before
+ * it lets the session continue: the worker starts later, and the next prompt can be
+ * in the stash by then. Taken, not read: an answer to "yes" must not get the question
+ * of the turn before.
+ */
+export function takeTask(dir: string, input: StopInput): Task | undefined {
+  // The question is for the answer of the main agent, which is not complete when a subagent stops.
+  if (input.hook_event_name === "SubagentStop") return undefined;
+  const sid = input.session_id ?? "unknown";
+  // buildCapture keeps MAX_SOURCES, and that many of these at most are cited files again.
+  return { prompt: takeStashedPrompt(dir, sid), reads: takeReads(dir, sid).slice(0, 2 * MAX_SOURCES) };
+}
+
 /** One environment string is limited to 128 KB on Linux: a longer answer made the spawn fail and lost the row. */
-export function workerInput(input: StopInput): string {
-  const { session_id, cwd, stop_hook_active, hook_event_name, agent_type, agent_transcript_path, last_assistant_message } = input;
-  return JSON.stringify({ session_id, cwd, stop_hook_active, hook_event_name, agent_type, agent_transcript_path, last_assistant_message: last_assistant_message?.slice(0, 20_000) });
+export function workerInput(input: StopInput, task?: Task): string {
+  const { cwd, stop_hook_active, last_assistant_message, hook_event_name, agent_type, agent_transcript_path } = input;
+  return JSON.stringify({ task, cwd, stop_hook_active, hook_event_name, agent_type, agent_transcript_path, last_assistant_message: last_assistant_message?.slice(0, 20_000) });
 }
 
 function readStdin(): Promise<string> {
@@ -178,7 +190,7 @@ if (isHookEntry("capture")) {
         if (p) recordRead(resolvePaths().dbDir, input.session_id ?? "unknown", p);
         process.exit(0);
       }
-      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: workerInput(input) } });
+      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: workerInput(input, takeTask(resolvePaths().dbDir, input)) } });
       child.unref();
     } catch { /* never fail the hook */ }
     process.exit(0);
