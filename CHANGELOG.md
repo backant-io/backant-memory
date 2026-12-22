@@ -32,6 +32,8 @@ Changes:
 - `doctor` shows the fixed part (first call, number and tokens of the tools) and warns when it is more than half of the window.
 - When the tools fill the context and a session compacts again after less than 20 calls, one message tells you. The model does not see it.
 - Before a compaction the summary is asked to keep your standing instructions, open tasks, decisions and ids. After it, the session gets back the last request, the files changed and read, and the commands that worked.
+- When Ollama is down, recall finds rows by their words, and the session summary is saved. Before, both were lost.
+- A local Ollama is used as it is; Docker is only necessary to start one.
 - The daemon no longer stops after its first `/digest` request.
 - The digest is no longer empty when the active `task_state` has no `touched` list.
 - The global store of the HTTP daemon is in `BACKANT_MEMORY_HOME`.

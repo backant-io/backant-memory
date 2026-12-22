@@ -119,6 +119,16 @@ describe("hooks with a broken part", () => {
   it("Ollama accepts but never answers", async () => allHarmless({ ollama: await silent() }), 20_000);
   it("daemon and Ollama both hang", async () => allHarmless({ daemon: await silent(), ollama: await silent() }), 20_000);
 
+  it("Ollama down or without an answer: the words of the prompt still find the row, in time", { timeout: 20_000, retry: 2 }, async () => {
+    // WHY: the model is a program of its own (often in Docker). It must not take the memory with it.
+    await seed();
+    for (const [i, ports] of [{}, { ollama: await silent() }, { daemon: await silent(), ollama: await silent() }].entries()) {
+      const r = await run("prompt-recall", promptInput(PROMPT, `down${i}`), ports);
+      expect(r.out, JSON.stringify(ports)).toContain(FACT);
+      expect(r.ms).toBeLessThan(2500 + 1000);
+    }
+  });
+
   it("daemon accepts but never answers: the local store still answers", { timeout: 20_000, retry: 2 }, async () => {
     await seed();
     const ports = { daemon: await silent(), ollama: await ollama() };

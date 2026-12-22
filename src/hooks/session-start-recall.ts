@@ -225,7 +225,7 @@ if (isHookEntry("session-start-recall")) {
         kairosHome: paths.home,
         busy: FAIL_FAST,
       });
-      const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
+      const client = new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 });
       const embedder = new Embedder({ client, model: paths.embeddingModel });
       const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder }, briefOnly);
       finish(digest);

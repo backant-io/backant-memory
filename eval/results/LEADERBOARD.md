@@ -180,6 +180,17 @@ One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetiti
 | `kg`, MCP knowledge graph | +135% [+115, +157] | +147% / +137% / +121% | +49% | +110% | 18/36 | 2.4 |
 | `basic`, basic-memory | +182% [+161, +208] | +191% / +181% / +175% | +80% | +158% | 14/36 | 2.6 |
 
+Four more systems, the same tasks and settings, in the hour after that run. Tokens are against the same `none` rows. Time and cost are not in the table, because the arms did not run at the same time.
+
+| system | tokens against `none` | pass 1 / 2 / 3 | correct | memory calls for each task |
+|---|---|---|---|---|
+| `sqlite`, `@pepk/mcp-memory-sqlite` | +109% [+95, +123] | +133% / +97% / +99% | 18/36 | 2.5 |
+| `lean`, `memory-lean` | +124% [+108, +141] | +133% / +126% / +114% | 12/36 | 2.8 |
+| `claude-mem`, its search and save tools with no observer | +148% [+128, +171] | +157% / +140% / +146% | 18/36 | 2.6 |
+| `bank`, `@allpepper/memory-bank-mcp` | +168% [+149, +188] | +187% / +161% / +156% | 14/36 | 3.8 |
+
+claude-mem saved one observation for each task (36). Its observer is off, because it starts more model sessions and writes to the live Claude Code directory: with the observer it saves more, and it costs more.
+
 Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
 
 ## Long sessions (Claude Code runner, 2026-12-22)

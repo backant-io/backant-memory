@@ -49,6 +49,20 @@ describe("recall repo scoping", () => {
     await db.close();
   });
 
+  it("finds rows by their words when the model is down, and does not keep that result", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-"));
+    const db = await openMemoryDb({ localPath: join(tempDir, "mem.db"), repo: "o/send" });
+    await seed(db, "a", "o/send", "postal deliverability tuning");
+    await seed(db, "b", "o/send", "the lane sends letters");
+    const down = { embed: async () => { throw new Error("fetch failed"); } } as never as typeof fakeEmbedder;
+    const ids = async (embedder: typeof fakeEmbedder) => (await recall({ db, embedder, input: { cue: "postal deliverability" } })).map((h) => h.id).sort();
+    expect(await ids(down)).toEqual(["a"]);
+    expect(await ids(fakeEmbedder)).toEqual(["a", "b"]); // the vectors add the second row again
+    // No row has these words. "No memories" would be a wrong answer: say that the model is down.
+    await expect(recall({ db, embedder: down, input: { cue: "invoice" } })).rejects.toThrow("fetch failed");
+    await db.close();
+  });
+
   it("does not return a captured row or a session summary that holds an order to an agent", async () => {
     // WHY: each surface (hook, digest, MCP, CLI) uses recall, and the row can be older than the check at capture.
     tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-"));
