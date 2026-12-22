@@ -107,6 +107,7 @@ Some agents only have a shell, so the verbs open the same repo-scoped store the 
 
 ```bash
 backant-memory recall --cue "auth token refresh bug" --k 5
+backant-memory said --k 20      # what you said that is saved here
 backant-memory reinforce --id ltm_owner-repo_lesson_003
 backant-memory write --tier stm --type observation \
   --content "the retry loop swallows 429s" --source src/http/retry.ts
@@ -119,7 +120,7 @@ backant-memory adopt --all      # they belong to the repo of this folder
 backant-memory forget stm_2026-01-31_1a2b3c4d
 ```
 
-`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when it fails. When Ollama is down `recall` searches with the words only, says so on stderr, and fails only when no row has those words. Run them from inside the checkout the memory belongs to.
+`recall`, `said` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when it fails. When Ollama is down `recall` searches with the words only, says so on stderr, and fails only when no row has those words. Run them from inside the checkout the memory belongs to.
 
 ## Secrets
 
@@ -127,7 +128,7 @@ Every text is checked before it is stored or embedded. Provider keys, JWTs, priv
 
 The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`. A hook only sees the rules in your settings files, so for a session with rules on the command line (`--disallowedTools` or `--settings`) set `BACKANT_MEMORY_CODE=off` and you get the recall only.
 
-What you tell your agent is stored in the same SQLite file on your machine as everything else. Pasted text between tags and code blocks stay out of it, and so does a message with an order for an agent in it, because you probably pasted that from somewhere.
+What you tell your agent is stored in the same SQLite file on your machine as everything else. `backant-memory said` lists what is saved for the repo you are in, newest first. Pasted text between tags and code blocks stay out of it, and so does a message with an order for an agent in it, because you probably pasted that from somewhere.
 
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 

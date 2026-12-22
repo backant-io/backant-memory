@@ -146,6 +146,14 @@ export async function runRecall(
   return recallLines(hits);
 }
 
+/** What the hooks and the backfill saved of the words of the user in this repo, newest first. */
+export async function runSaid(store: CliStore, k: number): Promise<string[]> {
+  return recallLines(await store.db.all<Parameters<typeof recallLines>[0][number]>(
+    "SELECT id, tier, type, content, created, last_reinforced FROM memory WHERE repo = ? AND type = 'user_said' AND valid_to IS NULL ORDER BY created DESC, rowid DESC LIMIT ?",
+    [store.repo, k]
+  ));
+}
+
 export async function runReinforce(
   store: CliStore,
   opts: { id: string; reason?: string; factor?: number }

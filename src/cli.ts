@@ -199,6 +199,14 @@ program.command("recall")
     for (const line of lines) console.log(line);
   });
 
+program.command("said")
+  .description("list what you said that the hooks saved for this repo, newest first; 'forget <id>' deletes one")
+  .option("--k <n>", "how many", "20")
+  .action(async (opts) => {
+    const { openCliStore, runSaid } = await import("./memory-verbs.js");
+    for (const line of await runSaid(await openCliStore(), Number(opts.k) || 20)) console.log(line);
+  });
+
 program.command("reinforce")
   .description("mark a recalled entry as having proved right")
   .requiredOption("--id <id>", "the id a recall printed")

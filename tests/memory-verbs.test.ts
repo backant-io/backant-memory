@@ -13,12 +13,14 @@ import {
   runForget,
   runRecall,
   runReinforce,
+  runSaid,
   runWrite,
   openCliStore,
   type CliStore,
 } from "../src/memory-verbs.js";
 import { reviseLtm } from "../src/tools/memory/revise-ltm.js";
 import { edgePropose } from "../src/tools/edges/propose.js";
+import { saveStatement } from "../src/memory/statements.js";
 import { CLI_MEMORY_VERBS } from "../src/constants.js";
 import { renderUsageReport } from "../src/usage.js";
 
@@ -363,6 +365,23 @@ describe("the four memory verbs the office CLI exposes", () => {
     reader.close();
     await expect(runForget(s, { id })).rejects.toThrow(/no memory with id/); // the row went the first time
     for (const f of ["ns.db", "ns.db-wal"]) expect(readFileSync(join(tempDir, f)).includes("grumblefoot"), f).toBe(false);
+    await s.db.close();
+  });
+
+  // WHY: the hooks save the words of the user with no question, so the user must be able to see each of them.
+  it("said lists what the user said in this repo only, newest first, and a row that forget deleted is gone", async () => {
+    const s = await store();
+    const say = (text: string, day: number) => saveStatement(s.db, s.embedder, text, () => new Date(Date.UTC(2026, 11, day)));
+    await say("We deploy on Thursdays only.", 1);
+    const { id } = await say("The staging key is in the vault of the team.", 3);
+    await runWrite(s, { tier: "stm", type: "observation", source: "x", content: "the agent wrote this one" });
+    const other = await say("This was said in another repo.", 2);
+    await s.db.run("UPDATE memory SET repo = 'o/repo-b' WHERE id = ?", [other.id]);
+    const said = async (k = 20) => (await runSaid(s, k)).map((l) => JSON.parse(l).content);
+    expect(await said()).toEqual(["The staging key is in the vault of the team.", "We deploy on Thursdays only."]);
+    expect(await said(1)).toEqual(["The staging key is in the vault of the team."]);
+    await runForget(s, { id });
+    expect(await said()).toEqual(["We deploy on Thursdays only."]);
     await s.db.close();
   });
 
