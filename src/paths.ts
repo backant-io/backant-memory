@@ -25,6 +25,8 @@ export function nodePath(path = process.env.PATH ?? "", exec = process.execPath)
   return exec;
 }
 
+export const DEFAULT_EMBEDDING_MODEL = "qwen3-embedding:0.6b";
+
 /** Where Claude Code keeps its files. CLAUDE_CONFIG_DIR moves all of them, .claude.json too. */
 export function claudePaths(dir = process.env.CLAUDE_CONFIG_DIR): { dir: string; json: string } {
   return dir ? { dir, json: join(dir, ".claude.json") } : { dir: join(homedir(), ".claude"), json: join(homedir(), ".claude.json") };
@@ -41,6 +43,6 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): ResolvedPath
     port: Number(env.BACKANT_MEMORY_PORT ?? 41414),
     tokenPath: join(dbDir, ".backant-memory-token"),
     ollamaUrl: env.BACKANT_MEMORY_OLLAMA_URL ?? env.KAIROS_OLLAMA_URL ?? "http://127.0.0.1:11434",
-    embeddingModel: env.BACKANT_MEMORY_EMBEDDING_MODEL ?? env.KAIROS_EMBEDDING_MODEL ?? "qwen3-embedding:0.6b",
+    embeddingModel: env.BACKANT_MEMORY_EMBEDDING_MODEL ?? env.KAIROS_EMBEDDING_MODEL ?? DEFAULT_EMBEDDING_MODEL,
   };
 }

@@ -300,6 +300,26 @@ describe("code for the prompt, through the built hooks", () => {
     expect(context(r).additionalContext).toContain("sendColdEmail");
   }, 20_000);
 
+  it("asks the embedding model if the prompt is about the code, and leaves a model alone that is too slow two times", { timeout: 30_000, retry: 2 }, async () => {
+    // WHY: with no GPU each prompt would wait for a model that never answers in time.
+    let asked = 0;
+    let slow = false;
+    const port = await listen(createHttpServer((q, res) => {
+      let body = "";
+      q.on("data", (c) => (body += c)).on("end", () => {
+        const isQuestion = (JSON.parse(body) as { input: string }).input.startsWith("Instruct:");
+        if (isQuestion) asked++;
+        // The prompt is near to nothing: the words alone would show the code.
+        if (!isQuestion || !slow) res.end(JSON.stringify({ embeddings: [isQuestion ? VEC.map((x) => -x) : VEC] }));
+      });
+    }) as unknown as Server);
+    const shown = async (session: string) => (await run("prompt-recall", promptInput(PROMPT, session), { ollama: port })).out.includes("sendColdEmail");
+    expect(await shown("a")).toBe(false);
+    slow = true;
+    for (const s of ["b", "c", "d"]) expect(await shown(s), s).toBe(true);
+    expect(asked).toBe(3);
+  });
+
   it("is not repeated in a session, and comes again after a compaction removed it", async () => {
     await run("prompt-recall", promptInput(PROMPT));
     expect((await run("prompt-recall", promptInput(PROMPT))).out).not.toContain("sendColdEmail");

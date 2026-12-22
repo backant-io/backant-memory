@@ -3,14 +3,14 @@ import { clip, cut } from "./clip.js";
 import { daemonGet } from "./daemon-get.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolvePaths } from "../paths.js";
+import { DEFAULT_EMBEDDING_MODEL, resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { FAIL_FAST } from "../memory/libsql-db.js";
 import { redact } from "../memory/redact.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
-import { findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, prefetch, slowRepo } from "./prefetch.js";
+import { compare, findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, pauseIfSlow, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -39,6 +39,8 @@ const MAX_CONTENT_CHARS = 900;
 const MAX_SOURCES = 3;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
+/** A model that is too slow two times (no GPU) is not asked for an hour: it would only delay each prompt. */
+const MODEL_PAUSE_MS = 60 * 60 * 1000;
 export const INJECTED_DIR = ".prompt-recall";
 const INJECTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Rows injected at session start (or with no embedding) — never re-inject per prompt. */
@@ -264,8 +266,19 @@ if (isHookEntry("prompt-recall")) {
 
       // Both searches run at the same time: on a cold disk git alone can need more than a second.
       let places = NO_PLACES;
-      const repoSearch = slowRepo(paths.dbDir, cwd);
-      const located = process.env.BACKANT_MEMORY_CODE === "off" || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then((p) => { places = p; repoSearch.record(!!p.slow); });
+      const repoSearch = pauseIfSlow(paths.dbDir, cwd);
+      const model = pauseIfSlow(paths.dbDir, paths.ollamaUrl, MODEL_PAUSE_MS);
+      // The time is sufficient for a warm model. After that there is still time for the search with the words.
+      const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 }), model: paths.embeddingModel });
+      const located = process.env.BACKANT_MEMORY_CODE === "off" || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then(async (p) => {
+        places = p;
+        repoSearch.record(!!p.slow);
+        if (model.skip || paths.embeddingModel !== DEFAULT_EMBEDDING_MODEL) return;
+        try {
+          places = await compare(cwd, cue, p, (text) => embedder.embed(text));
+          model.record(false);
+        } catch (err) { model.record((err as Error).name === "TimeoutError"); /* the words decide, as without a model */ }
+      });
       const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
         const fresh = checkStale(cwd, hits.filter((h) => !seen.has(h.id)));
         // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.
@@ -294,9 +307,6 @@ if (isHookEntry("prompt-recall")) {
       if (hits === null) {
         try {
           const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
-          // Sufficient for a warm model. After that there is still time for the search with the words.
-          const client = new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 });
-          const embedder = new Embedder({ client, model: paths.embeddingModel });
           hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
           repo = ctx.db.repo || cwd;
         } catch { /* no recall: the code can still help */ }
