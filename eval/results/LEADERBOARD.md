@@ -154,6 +154,30 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 | a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
+## grok-confirm (Grok runner, 2026-12-22)
+
+Not comparable to the Claude Code rows. Runner: `EVAL_AGENT=grok`, `EVAL_MODEL=grok-4.7`, `EVAL_EFFORT=medium`. Judge: `JUDGE_AGENT=grok`, `JUDGE_MODEL=grok-4.7`, `JUDGE_EFFORT=high`. DEV, folds A, B, C, 3 repetitions, `--systems none,code,auto`, `--no-research`. 324 runs, 0 failed, 324 judged. Build `b435a48` (product of `d625213`, plus the hook-input mapping). `hillclimb/main` later moved to `35dccfd`; these numbers are for `b435a48`.
+
+The first full pass stopped with this exact error: `Error: system auto rep0 has an empty store after pass1; its runs are not valid`. The runner sent Stop and file-read events with other field names, so capture saved nothing. That run is not in the table. After `b435a48`, auto saved 10, 10 and 11 rows after pass 1, and 34, 34 and 34 rows after pass 3. Store size after pass 3: 1,300,608, 1,292,428 and 1,308,525 bytes. Hook latency was not recorded in the result rows.
+
+Paired ratio per task, geometric mean, 95% bootstrap interval (`report`). Pass rows are the change of the sum from `curve`.
+
+| arm | tokens | turns | time | cost | correct |
+|---|---|---|---|---|---|
+| `none` | 57,544 | 5.4 | 21.9 s | $0.054 | 44/108 |
+| `code` | 35% less (95% CI 26..44) | 3.7 | 30% more (95% CI 14..49) | 23% less (95% CI 15..29) | 48/108 |
+| `auto` | 34% less (95% CI 26..42) | 3.7 | 39% more (95% CI 21..59) | 19% less (95% CI 12..26) | 53/108 |
+
+| tokens | pass 1 | pass 2 | pass 3 | whole run |
+|---|---|---|---|---|
+| `code` against `none` | -40% [-55, -23] | -16% [-28, -1] | -43% [-54, -29] | -35% [-43, -25] |
+| `auto` against `none` | -43% [-56, -28] | -23% [-39, -4] | -33% [-46, -19] | -33% [-42, -24] |
+| `auto` against `code` | -4% [-24, +24] | -8% [-26, +16] | +17% [0, +37] | +2% [-10, +16] |
+
+Correct answers: `none` 17/36, 11/36, 16/36. `code` 14/36, 12/36, 22/36. `auto` 18/36, 13/36, 22/36.
+
+Does the Claude result hold for this model? The token saving of `code` against `none` holds: -35%, and the interval stays below zero. Turns fall from 5.4 to 3.7. Correct answers do not fall. The time saving does not hold: `code` and `auto` took longer than `none`. Saved answers do not beat `code` on tokens. In pass 3, `auto` used more tokens than `code`.
+
 ## Code-change tasks (Claude Code runner, 2026-12-22)
 
 `eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
