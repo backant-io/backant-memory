@@ -190,6 +190,11 @@ describe("hooks with unusual input", () => {
     const s = workerInput({ session_id: "s1", cwd: root, last_assistant_message: "\u6f22\n".repeat(200_000) });
     expect(Buffer.byteLength(s)).toBeLessThan(128 * 1024);
   });
+
+  it("the worker still knows that the work was of a subagent: without it the row gets the question of the main session", () => {
+    const sub = { hook_event_name: "SubagentStop", agent_type: "Explore", agent_transcript_path: "/t.jsonl", session_id: "s1", cwd: root, last_assistant_message: "x" };
+    expect(JSON.parse(workerInput(sub))).toEqual(sub);
+  });
 });
 
 describe("daemon answer", () => {

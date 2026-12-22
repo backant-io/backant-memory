@@ -99,8 +99,8 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
 
 /**
  * Prompt and files read of one subagent, from its own transcript. The session's
- * stashed prompt belongs to the main agent. The recall that our PreToolUse hook
- * added is removed, or a row would store older rows again.
+ * stashed prompt belongs to the main agent. The rows and the code that our PreToolUse
+ * hook added are removed, or a row would store them again.
  */
 export function subagentTask(transcript: string, cwd: string): { prompt: string | null; reads: string[] } {
   let prompt: string | null = null;
@@ -109,7 +109,7 @@ export function subagentTask(transcript: string, cwd: string): { prompt: string 
     try {
       const { type, message } = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
       const c = message?.content;
-      if (prompt === null && type === "user" && typeof c === "string") prompt = c.split("\n\n## Memory recall — ")[0]!;
+      if (prompt === null && type === "user" && typeof c === "string") prompt = c.split(/\n\n## (?:Memory recall — |Current code for this prompt)/)[0]!;
       for (const b of Array.isArray(c) ? c : []) {
         const p = b?.type === "tool_use" ? touchedPath(cwd, b.name, b.input ?? {}) : null;
         if (p) reads.add(p);
@@ -147,8 +147,8 @@ async function work(input: StopInput): Promise<void> {
 
 /** One environment string is limited to 128 KB on Linux: a longer answer made the spawn fail and lost the row. */
 export function workerInput(input: StopInput): string {
-  const { session_id, cwd, stop_hook_active, last_assistant_message } = input;
-  return JSON.stringify({ session_id, cwd, stop_hook_active, last_assistant_message: last_assistant_message?.slice(0, 20_000) });
+  const { session_id, cwd, stop_hook_active, hook_event_name, agent_type, agent_transcript_path, last_assistant_message } = input;
+  return JSON.stringify({ session_id, cwd, stop_hook_active, hook_event_name, agent_type, agent_transcript_path, last_assistant_message: last_assistant_message?.slice(0, 20_000) });
 }
 
 function readStdin(): Promise<string> {

@@ -61,6 +61,9 @@ describe("capture (learn from doing)", () => {
     ].map((l) => JSON.stringify(l)).join("\n") + "\n{cut";
     expect(subagentTask(t, "/r")).toEqual({ prompt: "Where is the retry?", reads: ["src/mail.ts"] });
     expect(subagentTask("", "/r")).toEqual({ prompt: null, reads: [] });
+    // The code that the hook gave is not a part of the question.
+    const withCode = JSON.stringify({ type: "user", message: { content: "Where is the retry?\n\n## Current code for this prompt (read now)\n### src/mail.ts:1-3 send" } });
+    expect(subagentTask(withCode, "/r").prompt).toBe("Where is the retry?");
   });
 
   it("ignores bare file names without a folder or line", () => {
