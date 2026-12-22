@@ -7,13 +7,14 @@
 // characters (zero width, text direction, the Unicode tag block) and variation selectors.
 const HIDDEN = /[\p{Cf}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
 
+/** One line with no hidden characters and no tags. Square brackets stay: a path or a command can need them. */
+export const noTags = (s: string) => s.replace(HIDDEN, "").replace(/[<＜﹤]/g, "‹").replace(/[>＞﹥]/g, "›").replace(/[\s\p{Cc}]+/gu, " ").trim();
+
 /**
- * Replace the characters that markup and the recall line format use, and keep
- * the text on one line, so a stored row cannot imitate tags or another recall entry.
+ * Replace also the brackets of the recall line format, so a stored row cannot
+ * imitate tags or another recall entry.
  */
-export function neutralize(s: string): string {
-  return s.replace(HIDDEN, "").replace(/[<＜﹤]/g, "‹").replace(/[>＞﹥]/g, "›").replace(/[[［【]/g, "⟦").replace(/[\]］】]/g, "⟧").replace(/[\s\p{Cc}]+/gu, " ").trim();
-}
+export const neutralize = (s: string) => noTags(s).replace(/[[［【]/g, "⟦").replace(/[\]］】]/g, "⟧");
 
 // Orders that only make sense when the reader is an agent. Short on purpose: a
 // word list removes normal text ("the header is ignored") and does not stop a new wording.

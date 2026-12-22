@@ -14,7 +14,7 @@ import type { Embedder } from "../ollama/embeddings.js";
 import { Embedder as OllamaEmbedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { INJECTED_DIR } from "./prompt-recall.js";
-import { isAgentOrder, neutralize } from "../memory/neutralize.js";
+import { isAgentOrder, neutralize, noTags } from "../memory/neutralize.js";
 import { contextLoad, loopWarning, readTail } from "../context-load.js";
 
 /**
@@ -196,7 +196,7 @@ export const COMPACT_INSTRUCTIONS =
   "Do not list the files read, the commands, finished user messages or code: a hook gives the files and the commands back after the compaction.";
 
 export function renderRefill(s: SessionSummary, cwd: string): string {
-  const oneLine = (t: string, n: number) => t.replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim().slice(0, n);
+  const oneLine = (t: string, n: number) => cut(noTags(t), n);
   const rel = (f: string) => { const r = relative(cwd, f); return oneLine(isAbsolute(f) && !r.startsWith("..") ? r : f, 200); };
   const lines = [
     s.touched.length ? `Files changed: ${s.touched.slice(-MAX_REFILL_FILES).map(rel).join(", ")}` : "",
