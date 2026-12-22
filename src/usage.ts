@@ -1,8 +1,8 @@
 import { CLI_MEMORY_VERBS } from "./constants.js";
 import { createReadStream, readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { claudePaths } from "./paths.js";
 
 /**
  * `backant-memory usage` — measure adoption from Claude Code transcripts instead
@@ -236,7 +236,7 @@ function pad(cells: Array<string | number>): string {
 
 /** Stream every transcript under `projectsDir` modified since `sinceMs`. */
 export async function scanTranscripts(opts: { projectsDir?: string; sinceMs: number } ): Promise<SessionUsage[]> {
-  const projectsDir = opts.projectsDir ?? join(homedir(), ".claude/projects");
+  const projectsDir = opts.projectsDir ?? join(claudePaths().dir, "projects");
   const out: SessionUsage[] = [];
   let projects: string[] = [];
   try { projects = readdirSync(projectsDir); } catch { return out; }

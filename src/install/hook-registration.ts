@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "./files.js";
 
 export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PreCompact" | "SessionEnd";
 
@@ -20,7 +20,7 @@ export function commandsOf(hooks: unknown, event: string): string[] {
 
 export function registerHook(settingsPath: string, command: string, opts: RegisterHookOptions = {}): void {
   const event = opts.event ?? "SessionStart";
-  const j = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
+  const j = readJson(settingsPath);
   j.hooks = j.hooks ?? {};
   j.hooks[event] = j.hooks[event] ?? [];
   const present = commandsOf(j.hooks, event).some((c) => c.includes(command));
@@ -29,15 +29,14 @@ export function registerHook(settingsPath: string, command: string, opts: Regist
     if (opts.timeout !== undefined) hook.timeout = opts.timeout;
     j.hooks[event].push({ ...(opts.matcher ? { matcher: opts.matcher } : {}), hooks: [hook] });
   }
-  writeFileSync(settingsPath, JSON.stringify(j, null, 2) + "\n");
+  writeJson(settingsPath, j);
 }
 
 /** Remove every hook whose command contains `commandSubstring` from `event`, or
  *  from every event when `event` is omitted. Empty event arrays are dropped.
  *  A command that contains `keep` stays. */
 export function unregisterHook(settingsPath: string, commandSubstring: string, event?: HookEvent, keep?: string): void {
-  if (!existsSync(settingsPath)) return;
-  const j = JSON.parse(readFileSync(settingsPath, "utf8"));
+  const j = readJson(settingsPath);
   if (!j.hooks) return;
   const events = event ? [event] : Object.keys(j.hooks);
   for (const ev of events) {
@@ -50,7 +49,7 @@ export function unregisterHook(settingsPath: string, commandSubstring: string, e
     });
     if (j.hooks[ev].length === 0) delete j.hooks[ev];
   }
-  writeFileSync(settingsPath, JSON.stringify(j, null, 2) + "\n");
+  writeJson(settingsPath, j);
 }
 
 /** Claude Code accepts 100000 tokens or more (`claude --help`, --autocompact). */
@@ -69,7 +68,7 @@ export function assertCompactWindow(tokens: number): void {
  */
 export function setCompactWindow(settingsPath: string, tokens: number): void {
   assertCompactWindow(tokens);
-  const j = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
+  const j = readJson(settingsPath);
   j.autoCompactWindow = tokens;
-  writeFileSync(settingsPath, JSON.stringify(j, null, 2) + "\n");
+  writeJson(settingsPath, j);
 }

@@ -25,6 +25,11 @@ export function nodePath(path = process.env.PATH ?? "", exec = process.execPath)
   return exec;
 }
 
+/** Where Claude Code keeps its files. CLAUDE_CONFIG_DIR moves all of them, .claude.json too. */
+export function claudePaths(dir = process.env.CLAUDE_CONFIG_DIR): { dir: string; json: string } {
+  return dir ? { dir, json: join(dir, ".claude.json") } : { dir: join(homedir(), ".claude"), json: join(homedir(), ".claude.json") };
+}
+
 export const defaultHome = () => join(homedir(), ".claude/kairos");
 
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env): ResolvedPaths {

@@ -1,7 +1,6 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { defaultHome, resolvePaths } from "./paths.js";
+import { claudePaths, defaultHome, resolvePaths } from "./paths.js";
 import { hasLaunchd, serviceStatus, plistPath, parsePlistSettings } from "./daemon/launchd.js";
 import { siblingIsHealthy } from "./daemon/supervisor.js";
 import { OllamaClient } from "./ollama/client.js";
@@ -58,15 +57,15 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   const healthy = await siblingIsHealthy(paths.port);
   if (hasLaunchd) checks.push([`http healthz :${paths.port}`, healthy]);
   checks.push(["token file 0600", existsSync(paths.tokenPath) && (statSync(paths.tokenPath).mode & 0o777) === 0o600]);
-  const cj = join(homedir(), ".claude.json");
+  const { dir: claudeDir, json: cj } = claudePaths();
   const mcpEntry = existsSync(cj) ? (JSON.parse(readFileSync(cj, "utf8")).mcpServers ?? {})["backant-memory"] : undefined;
   checks.push(["mcp registered", mcpEntry !== undefined]);
   checks.push(["mcp alwaysLoad (not deferred behind ToolSearch)", mcpEntry?.alwaysLoad === true]);
-  const settingsPath = join(homedir(), ".claude/settings.json");
+  const settingsPath = join(claudeDir, "settings.json");
   checks.push(...hookChecks(existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).hooks : undefined));
-  const cmd = join(homedir(), ".claude/CLAUDE.md");
+  const cmd = join(claudeDir, "CLAUDE.md");
   checks.push(["CLAUDE.md block", existsSync(cmd) && readFileSync(cmd, "utf8").includes("backant-memory:start")]);
-  checks.push(["skill installed", existsSync(join(homedir(), ".claude/skills/backant-memory/SKILL.md"))]);
+  checks.push(["skill installed", existsSync(join(claudeDir, "skills/backant-memory/SKILL.md"))]);
 
   if (opts.verifyRestart && healthy) {
     try {
@@ -91,7 +90,7 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   }
 
   // Not a check of the install: it does not change the exit code.
-  const load = recentLoad(join(homedir(), ".claude/projects"));
+  const load = recentLoad(join(claudeDir, "projects"));
   if (load) console.log(contextLine(load, existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).autoCompactWindow : undefined));
 
   let ok = true;
