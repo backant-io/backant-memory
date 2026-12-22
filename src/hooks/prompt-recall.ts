@@ -294,7 +294,8 @@ if (isHookEntry("prompt-recall")) {
       if (hits === null) {
         try {
           const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
-          const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
+          // Sufficient for a warm model. After that there is still time for the search with the words.
+          const client = new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 });
           const embedder = new Embedder({ client, model: paths.embeddingModel });
           hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
           repo = ctx.db.repo || cwd;

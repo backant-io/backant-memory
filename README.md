@@ -18,7 +18,7 @@ backant-memory install
 
 Open Claude Code in any git repository and the memory tools are there. `install` is safe to run again and running it again repairs whatever drifted.
 
-You need Node 20 or newer and Docker. Docker is only there to run Ollama, which computes the embeddings on your machine. The always-on service uses launchd, so it is macOS for now, and the per-session server runs on any platform (see [Other agents](#other-agents)).
+You need Node 20 or newer and Ollama, which computes the embeddings on your machine. If Ollama already runs it is used as it is, and otherwise `install` starts it in Docker for you. When Ollama is down your agent still finds memories by their words. The always-on service uses launchd, so it is macOS for now, and the per-session server runs on any platform (see [Other agents](#other-agents)).
 
 ## What happens in a session
 
@@ -113,7 +113,7 @@ backant-memory adopt --all      # they belong to the repo of this folder
 backant-memory forget stm_2026-01-31_1a2b3c4d
 ```
 
-`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when the store or Ollama is unreachable. Run them from inside the checkout the memory belongs to.
+`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when it fails. When Ollama is down `recall` searches with the words only and says so on stderr. Run them from inside the checkout the memory belongs to.
 
 ## Secrets
 

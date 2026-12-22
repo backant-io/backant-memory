@@ -43,7 +43,7 @@ export async function ensureOllamaRunning(
   if (!(await ensureDocker())) {
     return {
       status: "docker_missing",
-      reason: "Docker is required to run Ollama. Install Docker Desktop (Mac/Windows) or Docker Engine (Linux), then re-run `backant memory init`.",
+      reason: "Ollama does not answer and Docker is not there to start it. Start Ollama (https://ollama.com), or install Docker, then run `backant-memory install` again.",
     };
   }
 

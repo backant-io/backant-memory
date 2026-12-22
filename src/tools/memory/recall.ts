@@ -190,8 +190,11 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     }
   }
 
-  const queryVec = await deps.embedder.embed(deps.input.cue);
-  const queryJson = embeddingToJson(queryVec);
+  // With no model the words alone still find most rows. A memory must not be lost because Ollama is down.
+  const queryJson = await deps.embedder.embed(deps.input.cue).then(embeddingToJson, (err: Error) => {
+    process.stderr.write(`[recall] no embedding, keyword search only: ${err.message}\n`);
+    return null;
+  });
 
   const repoClause = deps.input.cross_repo ? "" : "AND m.repo = @repo";
   const tierClause = tier === "any" ? "" : "AND m.tier = @tier";
@@ -215,7 +218,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     { ...base, cue: ftsQuery(deps.input.cue) }
   );
 
-  const vecRows = await deps.db.all<{ id: string; distance: number }>(
+  const vecRows = queryJson === null ? [] : await deps.db.all<{ id: string; distance: number }>(
     `SELECT m.id, vector_distance_cos(m.embedding, vector32(@vec)) AS distance
      FROM memory m
      WHERE m.embedding IS NOT NULL ${repoClause} ${tierClause} ${typesClause} ${validityClause}
@@ -267,7 +270,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   }));
 
   try {
-    await writeCache(deps.db, key, top, currentSeq);
+    // A result of the words alone must not stay after Ollama is back.
+    if (queryJson !== null) await writeCache(deps.db, key, top, currentSeq);
   } catch (err) {
     // The cache is only a copy. A full disk must not hide the memories.
     process.stderr.write(`[recall-cache] write failed, recall unaffected: ${(err as Error).message}\n`);

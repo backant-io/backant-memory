@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildLastSessionSection, readLatestSessionSummary, renderRefill, renderSessionSummary, sessionSummaryId, stashRefill, summarizeTranscript, takeRefill, upsertSessionSummary } from "../../src/hooks/session-summary.js";
@@ -66,6 +66,20 @@ describe("summarizeTranscript", () => {
 });
 
 describe("upsertSessionSummary", () => {
+  it("keeps the summary when the model is down, so the next session can resume", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ss-"));
+    const db = await openMemoryDb({ localPath: join(dir, "m.db"), repo: "o/r" });
+    const down = { embed: async () => { throw new Error("fetch failed"); } } as unknown as typeof fakeEmbedder;
+    const save = (embedder: typeof fakeEmbedder, content: string) => upsertSessionSummary({ db, embedder, sessionId: "s1", event: "SessionEnd", content, now: () => new Date("2026-08-18T10:00:00Z") });
+    await save(down, "first version");
+    await save(down, "second version");
+    expect((await readLatestSessionSummary(db, "o/r", () => new Date("2026-08-18T11:00:00Z")))?.content).toBe("second version");
+    await save(fakeEmbedder, "third version");
+    expect(await db.all("SELECT content FROM memory WHERE embedding IS NOT NULL")).toEqual([{ content: "third version" }]);
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("is idempotent per session (PreCompact then SessionEnd → one row, newest content) and readable as latest", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ss-"));
     const db = await openMemoryDb({ localPath: join(dir, "m.db"), repo: "o/r" });
