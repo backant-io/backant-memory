@@ -109,7 +109,7 @@ backant-memory episode --situation "..." --action "..." \
 | `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more) sets `autoCompactWindow` in `~/.claude/settings.json` |
 | `backant-memory status` | launchd state and `/healthz` in one line |
 | `backant-memory doctor` | every install check, pass or fail per item; `--verify-restart` kills the daemon and proves launchd brings it back |
-| `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns |
+| `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns, tokens of the automatic recall and how many cited files were then opened |
 | `backant-memory print-config` | config snippets for other MCP clients |
 | `backant-memory serve` | the MCP server; `--stdio` (default) or `--http` |
 | `backant-memory uninstall` | reverses `install`; your memories stay |
