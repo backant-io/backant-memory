@@ -191,7 +191,7 @@ describe("recallForPrompt", () => {
     await say("How long does the geocoder loop wait? We have a list.", 6); // nearer to the old one, but a question
     for (let i = 0; i < 6; i++) await say(`An other thing that is ready since day ${i}.`, 10 + i);
     const said = (await recallForPrompt({ db, embedder: near, input: { cue: "wait time for the coordinates", k: 4 } })).map((h) => h.content);
-    expect(said).toHaveLength(6);
+    expect(said).toHaveLength(7); // the 6 best and the new value
     expect(said.indexOf("New terms of the map provider: 24 lookups a minute.")).toBe(said.indexOf("The geocoder key is good for 90 calls a minute.") + 1);
     await db.close();
   });

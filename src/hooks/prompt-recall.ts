@@ -45,7 +45,7 @@ const K = 4;
 const MAX_CONTENT_CHARS = 900;
 const MAX_SOURCES = 3;
 /** For all the words of the user together. Claude Code shows only a preview of a hook text above 10,000 characters. */
-const MAX_SAID_CHARS = 2_500;
+const MAX_SAID_CHARS = 3_500;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
 const WORKER_DEADLINE_MS = 90_000;

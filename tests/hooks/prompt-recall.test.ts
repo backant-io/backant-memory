@@ -98,7 +98,7 @@ describe("formatPromptRecall", () => {
   it("leaves out the last ones of many long messages, so the complete text stays below the limit of the client", () => {
     const long = (i: number) => told(`message ${i} ${"long text ".repeat(120)}`, `2026-12-22T09:0${i}:00Z`);
     const out = formatPromptRecall("o/r", [...Array.from({ length: 4 }, (_, i) => hit({ id: `h${i}`, content: "y".repeat(2000) })), ...[0, 1, 2, 3, 4, 5].map(long)], NOW);
-    expect(out.length).toBeLessThan(7_500);
+    expect(out.length).toBeLessThan(8_500);
     expect(out).toContain("message 0");
     expect(out).toContain("message 1");
     expect(out).not.toContain("message 5");
