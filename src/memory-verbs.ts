@@ -229,6 +229,8 @@ export async function runEpisode(
   return { id: written.id, weight: written.weight };
 }
 
+const fileOf = async (db: MemoryDb) => (await db.get<{ file: string }>("PRAGMA database_list"))?.file;
+
 /**
  * Rows that 0.4.1 wrote for a repo without a github.com origin and that name no
  * repo. Without ids and `all`: list them. With them: they belong to this repo now.
@@ -243,7 +245,6 @@ export async function runAdopt(store: CliStore, opts: { ids?: string[]; all?: bo
     const unknown = (opts.ids ?? []).filter((id) => !rows.some((r) => r.id === id));
     if (unknown.length) throw new Error(`no older row without a repo has the id ${unknown.join(", ")}`);
     const chosen = opts.all ? rows : rows.filter((r) => opts.ids!.includes(r.id));
-    const fileOf = async (db: MemoryDb) => (await db.get<{ file: string }>("PRAGMA database_list"))?.file;
     if ((await fileOf(store.db)) === (await fileOf(old))) await giveRows(old, chosen.map((r) => r.id), store.repo);
     else await copyRows(store.db, chosen, store.repo);
     return { rows: chosen, adopted: chosen.length };
@@ -288,10 +289,11 @@ export async function runForget(
   // Find with all(), delete by id: run() and batch() redact what they bind, so a
   // secret given as --match would not be found there.
   // repo = '' is the column default: rows from writers that did not name the repo.
+  // SHARED_LOCAL_KEY: rows of 0.4.1 with no known repo.
   const find = (table: string, columns: string[], perRepo = false, key = "id") =>
     db.all<{ id: string | number }>(
-      `SELECT ${key} AS id FROM ${table} WHERE (${columns.map((c) => `instr(${c}, @text) OR instr(${c}, @json)`).join(" OR ")})${perRepo ? " AND (repo = @repo OR repo = '')" : ""}`,
-      { text: opts.match!, json: JSON.stringify(opts.match).slice(1, -1), ...(perRepo ? { repo: store.repo } : {}) }
+      `SELECT ${key} AS id FROM ${table} WHERE (${columns.map((c) => `instr(${c}, @text) OR instr(${c}, @json)`).join(" OR ")})${perRepo ? " AND (repo IN (@repo, '', @old))" : ""}`,
+      { text: opts.match!, json: JSON.stringify(opts.match).slice(1, -1), ...(perRepo ? { repo: store.repo, old: SHARED_LOCAL_KEY } : {}) }
     );
   const rows = opts.id
     ? await db.all<{ id: string }>("SELECT id FROM memory WHERE id = ?", [opts.id])
@@ -336,4 +338,21 @@ export async function runForget(
   }
   if (opts.id && ids.length === 0) throw new Error(`no memory with id ${opts.id}`);
   return { ids, other_rows, deleted: true };
+}
+
+/** The same for the shared file of 0.4.1: an adopted row has its original there, and a secret can be in an old row. */
+export async function runForgetAll(store: CliStore, opts: Parameters<typeof runForget>[1], dbDir = resolvePaths().dbDir): Promise<Awaited<ReturnType<typeof runForget>> & { old_store?: { ids: string[]; other_rows: Record<string, number> } }> {
+  const file = join(dbDir, `ns-${SHARED_LOCAL_KEY}.db`);
+  if (!existsSync(file)) return runForget(store, opts);
+  const db = await openMemoryDb({ localPath: file, repo: SHARED_LOCAL_KEY });
+  try {
+    if ((await fileOf(store.db)) === (await fileOf(db))) return await runForget(store, opts);
+    const old = { db, repo: SHARED_LOCAL_KEY } as CliStore;
+    const isIn = async (s: CliStore) => Boolean(await s.db.get("SELECT 1 AS x FROM memory WHERE id = ?", [opts.id ?? ""]));
+    // By id: only the stores that have it. In none: the error of runForget is correct.
+    const here = opts.id && !(await isIn(store)) && (await isIn(old)) ? { ids: [], other_rows: {}, deleted: true } : await runForget(store, opts);
+    if (opts.id && !(await isIn(old))) return here;
+    const { ids, other_rows } = await runForget(old, opts);
+    return { ...here, old_store: { ids, other_rows } };
+  } finally { await db.close(); }
 }

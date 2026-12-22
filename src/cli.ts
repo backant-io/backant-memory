@@ -243,9 +243,9 @@ program.command("forget")
   .option("--match <text>", "instead of an id: each row of this repo that contains this exact text; only lists the ids unless --yes is given")
   .option("--yes", "delete the rows that --match found")
   .action(async (id, opts) => {
-    const { openCliStore, runForget } = await import("./memory-verbs.js");
+    const { openCliStore, runForgetAll } = await import("./memory-verbs.js");
     const store = await openCliStore();
-    console.log(JSON.stringify(await runForget(store, { id, match: opts.match, yes: opts.yes })));
+    console.log(JSON.stringify(await runForgetAll(store, { id, match: opts.match, yes: opts.yes })));
   });
 
 program.parseAsync().catch((err) => {

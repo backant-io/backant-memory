@@ -10,7 +10,7 @@ import { recall } from "../../src/tools/memory/recall.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
 import { taskStateRead } from "../../src/tools/memory/task-state-read.js";
 import { taskStateWrite } from "../../src/tools/memory/task-state-write.js";
-import { runAdopt } from "../../src/memory-verbs.js";
+import { runAdopt, runForgetAll } from "../../src/memory-verbs.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
 
 const embedder = { embed: async () => new Float32Array([0.1, 0.2, 0.3, 0.4]) } as unknown as Embedder;
@@ -112,6 +112,27 @@ describe("repos without a github.com origin", () => {
     await db.close();
     expect(await seen(gh)).toEqual(["billing key gh"]);
     expect(await count()).toBe(1);
+  });
+
+  it("forget reaches the old rows too: a secret must not stay in the file of 0.4.1", async () => {
+    // WHY: an adopted row has its original there, and a row with no known repo shows in no recall.
+    const gh = repo("gh", "https://user:tok@github.com/o/gh.git"), local = repo("a");
+    const dir = join(root, "memory");
+    await oldStore(async (db) => { await observe(db, "billing key gh", ["src/pay.ts"]); await observe(db, "billing key other", ["src/pay.ts"]); });
+    const one = await open(gh);
+    const store = { db: one.db, repo: one.repo, embedder };
+    const { rows } = await runAdopt(store, { all: true }, dir);
+    expect(await runForgetAll(store, { id: rows[0]!.id }, dir)).toMatchObject({ ids: [rows[0]!.id], old_store: { ids: [rows[0]!.id] } });
+    expect(await count()).toBe(1);
+    // Without --yes: only a list, in both files.
+    expect(await runForgetAll(store, { match: "billing key" }, dir)).toMatchObject({ deleted: false, ids: [rows[1]!.id], old_store: { ids: [rows[1]!.id] } });
+    expect(await count()).toBe(1);
+    await one.db.close();
+    // From a repo that uses the same file.
+    const two = await open(local);
+    expect(await runForgetAll({ db: two.db, repo: two.repo, embedder }, { match: "billing key", yes: true }, dir)).toMatchObject({ deleted: true, ids: [rows[1]!.id] });
+    await two.db.close();
+    expect(await count()).toBe(0);
   });
 });
 
