@@ -50,7 +50,7 @@ An episode is an attempt at a decision point: the situation, what the agent did,
 Recall is hybrid: the cue goes through BM25 full-text search and a cosine search over the embedding, and the top 50 candidates are fused with the stored weight, recency and how often the entry was cited:
 
 ```
-0.4 · bm25 + 0.4 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
+0.3 · bm25 + 0.6 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
 ```
 
 Recency decays over 30 days and the citation term is capped at 5. Results are cached per cue until the store changes and every recall writes a trace, so you can see later why a hit ranked where it did. Hits carry `created` and `last_reinforced` so a months-old note reads as months old.
