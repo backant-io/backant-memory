@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 export const CLAUDE_MEM_VERSION = "17.3.7";
@@ -34,10 +34,10 @@ export function claudeMemEnv(store, port) {
 }
 
 function installPackage() {
-  const root = join(tmpdir(), "backant-eval", `claude-mem-${CLAUDE_MEM_VERSION}`);
+  const root = join(homedir(), ".cache", "backant-eval", `claude-mem-${CLAUDE_MEM_VERSION}`);
   const pkg = join(root, "node_modules", "claude-mem");
   if (!existsSync(join(pkg, "plugin", "scripts", "worker-service.cjs"))) {
-    mkdirSync(root, { recursive: true });
+    mkdirSync(root, { recursive: true, mode: 0o700 }); // not in /tmp: this code runs, and others can write there
     writeFileSync(join(root, "package.json"), '{"private":true}\n');
     const r = spawnSync("npm", ["install", "--ignore-scripts", "--no-fund", "--no-audit", "--omit=dev", `claude-mem@${CLAUDE_MEM_VERSION}`], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
     if (r.status !== 0) throw new Error(`npm install claude-mem@${CLAUDE_MEM_VERSION} failed`);
