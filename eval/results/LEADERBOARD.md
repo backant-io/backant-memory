@@ -154,6 +154,18 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 | a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
+## Code-change tasks (Claude Code runner, 2026-12-22)
+
+`eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
+
+| arm | tokens | turns | time | cost | hidden test |
+|---|---|---|---|---|---|
+| `none` | 241K | 12.8 | 39.4 s | $0.153 | 24/24 |
+| `code` | -22% [-33, -11] | -17% [-27, -8] | -15% [-28, -2] | -13% [-20, -6] | 24/24 |
+| `auto` | -21% [-32, -9] | -22% [-32, -11] | -23% [-34, -11] | -15% [-21, -7] | 24/24 |
+
+Saved answers add nothing to the tokens here (`auto` against `code` +1% [-7, +11]). All arms solve all tasks, so this set cannot show a difference in quality. On the 2 tasks where the hook gave no code, `code` was 13% lower too: a part of the 22% can be noise. Most of the tokens go to test runs and to the context that each turn sends again.
+
 ## Competitor ranking (Claude Code runner, 2026-12-22)
 
 One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetition, 252 runs, no failed run. Each system has its own empty store. The agent-driven systems get the same instruction: look in the memory first, save what you found before the final answer. Build `f5cf655`.
