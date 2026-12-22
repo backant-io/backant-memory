@@ -66,6 +66,23 @@ describe("prefetch", () => {
     }
   });
 
+  it("finds a new file that is not committed: that is where the work is", async () => {
+    put("src/refund.py", "def refund_partial_amount(invoice, share):\n    return invoice.total * share\n");
+    expect((await ask("How is the refund of a partial amount of an invoice computed?")).text).toContain("src/refund.py:1-2 refund_partial_amount");
+    rmSync(join(repo, "src/refund.py"));
+  });
+
+  it("puts a file that the prompt names first, also when other files have more of the words", async () => {
+    const text = (await ask("Why does session cookie secret key signing break the invoice refund in billing.py?")).ids.join(" ");
+    expect(text).toContain("code:src/billing.py:refund_invoice");
+  });
+
+  it("does not show generated code", async () => {
+    put("src/generated/session_pb2.py", "def sign_cookie_secret_key_session_rotated():\n    return 'generated'\n");
+    expect((await ask(PROMPT)).text).not.toContain("generated");
+    rmSync(join(repo, "src/generated"), { recursive: true });
+  });
+
   it("does not show tests as the place of an answer", async () => {
     expect((await ask(PROMPT)).text).not.toContain("tests/test_session.py");
   });
@@ -133,6 +150,12 @@ describe("definitions", () => {
     expect(names("a.rs", "pub(crate) fn walk(x: u8) -> bool {\n    x > 1\n}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n")).toEqual(["walk:1-3"]);
     expect(names("a.ts", "export async function load(): Promise<void> {\n  await x();\n}\nexport const LIMIT = 3;\n")).toEqual(["load:1-3", "LIMIT:4-4"]);
     expect(names("a.js", "app.set = function set(k, v) {\n  return k;\n};\n")).toEqual(["set:1-3"]);
+  });
+  it("finds methods in languages that have no keyword for them, and no calls or conditions", () => {
+    expect(names("A.java", "public class Mail {\n    public static List<String> send(String to) {\n        if (to == null) {\n            return none(to);\n        }\n        retry(to);\n        return one(to);\n    }\n}\n")).toEqual(["Mail:1-9", "send:2-8"]);
+    expect(names("a.c", "static int read_all(struct buf *b, int fd)\n{\n    while (more(fd)) {\n        fill(b);\n    }\n    return 0;\n}\n")).toEqual(["read_all:1-7"]);
+    expect(names("a.cpp", "void Pool::grow(size_t n) {\n    slots.resize(n);\n}\n")).toEqual(["grow:1-3"]);
+    expect(names("a.swift", "@MainActor private func refresh() async {\n    await load()\n}\n")).toEqual(["refresh:1-3"]);
   });
   it("a local variable is not a place: it would take the room of a function", () => {
     expect(names("a.js", "function handle(req) {\n  var trust = req.app;\n  return trust;\n}\nvar top = 1;\n")).toEqual(["handle:1-4", "top:5-5"]);

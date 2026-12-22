@@ -34,7 +34,7 @@ const GIT_TIMEOUT_MS = 2_000;
 const CODE_EXT = "ts tsx js jsx mjs cjs rs swift py go rb java kt c h cc cpp hpp cs php scala".split(" ");
 const CODE_FILE = new RegExp(`\\.(?:${CODE_EXT.join("|")})$`);
 /** Tests, documents, third-party and built code are not the place of an answer. */
-const NOT_SOURCE = /(?:^|\/)(?:tests?|__tests__|specs?|docs?|examples?|benches|benchmarks?|benchsuite|fixtures?|testdata|vendor|third_party|node_modules|dist|build|fuzz)\/|(?:^|\/)(?:test_[^/]*|conftest\.py|[^/]*[._-](?:test|tests|spec|bench)\.[^/]+|tests?\.[^/]+)$|\.min\.js$|\.d\.ts$/i;
+const NOT_SOURCE = /(?:^|\/)(?:tests?|__tests__|specs?|docs?|examples?|benches|benchmarks?|benchsuite|fixtures?|testdata|vendor|third_party|node_modules|dist|build|fuzz)\/|(?:^|\/)(?:test_[^/]*|conftest\.py|[^/]*[._-](?:test|tests|spec|bench)\.[^/]+|tests?\.[^/]+)$|\.min\.js$|\.d\.ts$|(?:^|\/)(?:generated|__generated__)\/|\.generated\.|\.gen\.|\.pb\.\w+$|_pb2(?:_grpc)?\.py$/i;
 /** Rust keeps unit tests at the end of the source file. */
 const INLINE_TESTS = "mod tests {";
 const CITE_RE = /((?:[\w.-]+\/)*[\w.-]+\.[a-z]{1,5})(?::(\d+))?/g;
@@ -47,6 +47,8 @@ const STOP = new Set((
   "who why will with within without work works would write wrong yes you your").split(" "));
 
 export interface Definition { file: string; name: string; start: number; end: number; lines: string[]; words: string[][] }
+/** What the memory says about a file. `weight` is 1 for the best hit, 1/2 for the second, and so on. */
+export interface Cited { lines: number[]; weight: number }
 export interface Places { files: Array<{ file: string; score: number }>; signal: number; vague: boolean }
 export const NO_PLACES: Places = { files: [], signal: 0, vague: true };
 
@@ -67,7 +69,8 @@ const DEF_RES: Array<[RegExp, RegExp]> = [
   [/\.rs$/, /^\s*(?:pub(?:\([^)]*\))? )?(?:(?:async |const |unsafe )*fn (\w+)|(?:struct|enum|trait|union|macro_rules!) (\w+)|impl(?:<[^{]*?>)? ([\w:]+))/],
   [/\.py$/, /^\s*(?:(?:async )?def (\w+)|class (\w+))/],
   [/\.[cm]?[jt]sx?$/, /^\s*(?:export )?(?:default )?(?:(?:async )?function\*? ?(\w+)|(?:abstract )?class (\w+)|(?:const|let|var) (\w+)\s*[:=]|([\w.]+) = (?:async )?function|(?:interface|type|enum) (\w+)|(?:(?:public|private|protected|static|async) )*(?!if|for|while|switch|catch|return)(\w+)\([^;]*\)[^;]*\{\s*$)/],
-  [/./, /^\s*(?:[\w<>\[\],.*&: ]+ )?(?:fun|func|def|class|struct|interface|enum|protocol|extension|function) (\w+)/],
+  [/\.(?:java|cs|c|h|cc|cpp|hpp)$/, /^\s*(?:(?:[\w@<>,: ]+ )?(?:class|struct|interface|enum|record|namespace) (\w+)|(?!(?:if|for|while|switch|return|else|catch|throw|new|case|do)\b)(?:[\w<>[\],.*&:?]+ +)+[*&]?(?:\w+::)*~?(\w+) ?\([^;]*$)/],
+  [/./, /^\s*(?:[\w@<>\[\],.*&: ]+ )?(?:fun|func|def|class|struct|interface|enum|protocol|extension|function) (\w+)/],
 ];
 
 const indentOf = (l: string) => l.length - l.trimStart().length;
@@ -91,7 +94,7 @@ export function definitions(file: string, text: string): Definition[] {
       const t = lines[j]!.trim();
       if (!t) continue;
       const d = indentOf(lines[j]!);
-      if (d < ind || (d === ind && !/^[)\]}]/.test(t))) break;
+      if (d < ind || (d === ind && !/^[{)\]}]/.test(t))) break;
       end = j;
       if (d === ind && /^[}\])]+[;,]?$/.test(t)) break;
     }
@@ -107,7 +110,7 @@ export function definitions(file: string, text: string): Definition[] {
 }
 
 /** BM25 over the definitions; the name counts more than the body. A cited place gets a bonus. */
-export function rankDefinitions(prompt: string, defs: Definition[], cited: Map<string, number[]> = new Map()): Array<{ def: Definition; score: number; matched: number; named: boolean }> {
+export function rankDefinitions(prompt: string, defs: Definition[], cited: Map<string, Cited> = new Map()): Array<{ def: Definition; score: number; matched: number; named: boolean }> {
   const query = [...new Set(words(prompt))];
   if (!query.length || !defs.length) return [];
   const docs = defs.map((d) => {
@@ -131,8 +134,8 @@ export function rankDefinitions(prompt: string, defs: Definition[], cited: Map<s
       if (f) s += (idf[i]! * f * 2.2) / (f + 1.2 * (0.25 + (0.75 * len) / avg));
     });
     // Learned: earlier work in this area used this file, or this exact place.
-    const lines = cited.get(d.file);
-    if (lines) s *= lines.some((n) => n >= d.start && n <= d.end) ? 1.4 : 1.2;
+    const c = cited.get(d.file);
+    if (c) s *= 1 + c.weight * (c.lines.some((n) => n >= d.start && n <= d.end) ? 0.4 : 0.2);
     return { def: d, score: s, matched: query.filter((w) => tf.has(w)).length, named: query.some((w) => name.has(w)) };
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
 }
@@ -159,19 +162,21 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
   const strong = new Set((prompt.match(/[A-Za-z_][\w]*/g) ?? []).filter((w) => /_|[a-z][A-Z]|^[A-Z][A-Z0-9]{2,}$/.test(w)).map((w) => stem(w.toLowerCase())));
   const [tree, grep] = await Promise.all([
     git(cwd, ["ls-tree", "-r", "-l", "HEAD", "."]),
-    git(cwd, ["grep", "-I", "-i", "-n", "-F", "--no-color", "-e", INLINE_TESTS, ...terms.flatMap((t) => ["-e", t]), "--", ...CODE_EXT.map((e) => `*.${e}`)]),
+    git(cwd, ["grep", "--untracked", "-I", "-i", "-n", "-F", "--no-color", "-e", INLINE_TESTS, ...terms.flatMap((t) => ["-e", t]), "--", ...CODE_EXT.map((e) => `*.${e}`)]),
   ]);
+  const isSource = (f: string) => CODE_FILE.test(f) && !NOT_SOURCE.test(f) && SAFE_PATH.test(f);
   const size = new Map<string, number>();
   for (const l of tree.split("\n")) {
     const m = /^100\d+ blob \w+\s+(\d+)\t(.+)$/.exec(l);
-    if (m && CODE_FILE.test(m[2]!) && !NOT_SOURCE.test(m[2]!) && SAFE_PATH.test(m[2]!)) size.set(m[2]!, Number(m[1]));
+    if (m && isSource(m[2]!)) size.set(m[2]!, Number(m[1]));
   }
   const avg = [...size.values()].reduce((a, b) => a + b, 0) / (size.size || 1);
   const files = new Map<string, { tf: number[]; named: Set<number>; tests: boolean }>();
   for (const l of grep.split("\n")) {
     const a = l.indexOf(":"), b = l.indexOf(":", a + 1);
     const file = l.slice(0, a);
-    if (a < 0 || b < 0 || !size.has(file)) continue;
+    // A file that is not in the last commit has no size here: new work, treat it as a file of mean size.
+    if (a < 0 || b < 0 || !(size.has(file) || isSource(file)) || size.get(file)! > MAX_FILE_BYTES) continue;
     const f = files.get(file) ?? { tf: terms.map(() => 0), named: new Set<number>(), tests: false };
     files.set(file, f);
     const line = l.slice(b + 1, b + 401);
@@ -186,31 +191,35 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
       if (name?.includes(t.replace(/_/g, ""))) f.named.add(i);
     });
   }
-  const n = size.size;
+  const n = Math.max(size.size, files.size);
   const idf = terms.map((t, i) => {
     const df = [...files.values()].filter((f) => f.tf[i]).length;
     return df ? Math.log(1 + (n - df + 0.5) / (df + 0.5)) * (strong.has(t) ? 1.5 : 1) : 0;
   });
+  const named = prompt.match(/[\w./-]+\.[a-z]{1,5}\b/g) ?? [];
   // A word that no source file has is evidence that the prompt is not about this code.
   const total = idf.reduce((a, b) => a + (b || Math.log(1 + n * 2)), 0) || 1;
   const ranked = [...files].map(([file, f]) => {
     const base = basename(file).toLowerCase().replace(/[_-]/g, ""), dir = file.slice(0, -basename(file).length).toLowerCase();
-    const len = 1.2 * (0.4 + (0.6 * size.get(file)!) / avg);
+    const len = 1.2 * (0.4 + (0.6 * (size.get(file) ?? avg)) / avg);
     const score = terms.reduce((a, t, i) => a + idf[i]! * ((f.tf[i]! * 2.2) / (f.tf[i]! + len) + (f.named.has(i) ? 0.7 : 0) + (base.includes(t.replace(/_/g, "")) ? 1 : dir.includes(t) ? 0.3 : 0)), 0);
-    return { file, score };
+    // The prompt names this file: it is the first place, whatever the words say.
+    return { file, score: score + (named.some((p) => file === p || file.endsWith(`/${p}`)) ? 2 * total : 0) };
   }).sort((x, y) => y.score - x.score || x.file.localeCompare(y.file));
   return { files: ranked, signal: (ranked[0]?.score ?? 0) / total, vague: terms.length < MIN_TERMS && strong.size === 0 };
 }
 
-/** Files that the hits name and the lines that they cite. */
-export function placesFromHits(files: string[], hits: RecallHit[]): Map<string, number[]> {
-  const out = new Map<string, number[]>();
-  for (const h of hits) for (const text of [...(h.sources ?? []).filter((s): s is string => typeof s === "string"), h.content]) {
+/** Files that the hits name and the lines that they cite. Four hits that name all files say nothing: the first counts most. */
+export function placesFromHits(files: string[], hits: RecallHit[]): Map<string, Cited> {
+  const out = new Map<string, Cited>();
+  for (const [rank, h] of hits.entries()) for (const text of [...(h.sources ?? []).filter((s): s is string => typeof s === "string"), h.content]) {
     for (const m of text.matchAll(CITE_RE)) {
       // A bare name that fits more than one file is not a place.
       const match = files.includes(m[1]!) ? [m[1]!] : files.filter((t) => t.endsWith("/" + m[1]!));
       if (match.length !== 1) continue;
-      out.set(match[0]!, [...(out.get(match[0]!) ?? []), ...(m[2] ? [Number(m[2])] : [])]);
+      const c = out.get(match[0]!) ?? { lines: [], weight: 1 / (rank + 1) };
+      if (m[2]) c.lines.push(Number(m[2]));
+      out.set(match[0]!, c);
     }
   }
   return out;
@@ -248,7 +257,7 @@ export function prefetch(cwd: string, prompt: string, places: Places, hits: Reca
   const none = { text: "", ids: [] };
   if (places.signal < MIN_SIGNAL) return none;
   const cited = placesFromHits(places.files.map((f) => f.file), hits);
-  const best = places.files.map((f) => ({ ...f, score: f.score * (cited.has(f.file) ? 1.3 : 1) })).sort((a, b) => b.score - a.score).slice(0, MAX_FILES);
+  const best = places.files.map((f) => ({ ...f, score: f.score * (1 + 0.3 * (cited.get(f.file)?.weight ?? 0)) })).sort((a, b) => b.score - a.score).slice(0, MAX_FILES);
   const defs = best.flatMap(({ file }) => { const t = readInside(cwd, file); return t ? definitions(file, t) : []; });
   const ranked = rankDefinitions(prompt, defs, cited);
   const top = ranked[0];
