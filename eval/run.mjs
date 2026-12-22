@@ -24,7 +24,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeMemWorker } from "./claude-mem.mjs";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
-import { memoryUse } from "./memory-use.mjs";
+import { grokMemoryUse, memoryUse } from "./memory-use.mjs";
 import { countMemoryRows, installDeps, linkDeps, materializeRepo, privateDir, recallTraced, runHiddenTest, transcriptSteps } from "./code-change.mjs";
 import { wrapHookCommand } from "./grok-hook-input.mjs";
 import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
@@ -179,7 +179,7 @@ function writeGrokHome(dir, a) {
   if (mcpNames.length) {
     let toml = readFileSync(join(home, "config.toml"), "utf8");
     for (const [name, spec] of Object.entries(a.mcp)) {
-      toml += `\n[mcp_servers.${name}]\ncommand = ${tomlQuote(spec.command)}\n`;
+      toml += `\n[mcp_servers.${name}]\ncommand = ${tomlQuote(spec.command)}\nstartup_timeout_sec = 120\n`;
       if (spec.args?.length) toml += `args = [${spec.args.map(tomlQuote).join(", ")}]\n`;
       if (spec.env && Object.keys(spec.env).length) {
         toml += `[mcp_servers.${name}.env]\n`;
@@ -310,7 +310,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     ];
     bin = "grok";
     // Only relocate Grok's own home; keep real HOME so node/uvx/ollama still work.
-    env = { ...process.env, ...a.env, GROK_HOME: home };
+    env = { ...process.env, ...a.env, GROK_HOME: home, MCP_TIMEOUT: "120000" };
   } else {
     const mcpPath = join(dir, "mcp.json");
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: a.mcp }));
@@ -340,13 +340,16 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     const kill = setTimeout(() => p.kill("SIGTERM"), Number(args.timeout ?? 600) * 1000);
     p.on("close", (code) => {
       clearTimeout(kill);
-      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       if (a.transcript) writeFileSync(a.transcript, out);
       let j = null, trace = {};
       if (EVAL_AGENT === "claude") {
         ({ result: j, ...trace } = readTrace(out));
         Object.assign(trace, memoryUse(out.split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })));
-      } else try { j = JSON.parse(out); } catch { /* fall through */ }
+      } else {
+        try { j = JSON.parse(out); } catch { /* fall through */ }
+        Object.assign(trace, grokMemoryUse(join(dir, "grok-home")));
+      }
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       const u = parseUsage(j);
       done({
         task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL, effort: EVAL_EFFORT,

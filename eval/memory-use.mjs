@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 // Reads the messages of one Claude session (stream-json with hook events).
 // memory_calls: calls to the memory (MCP tools, or files in the auto-memory directory).
 // memory_fault: the memory did not operate, so the run does not measure it.
@@ -12,4 +15,38 @@ export function memoryUse(messages) {
   const call = results.find((c) => c.is_error && mcpIds.has(c.tool_use_id) && /timed? ?out|did(n't| not) answer|could not complete/i.test(c.text));
   const fault = hook ? `hook ${hook.hook_event} timed out` : server ? `server ${server.name} failed to connect` : late ? "server connection timed out" : call ? `memory call timed out: ${call.text.slice(0, 200)}` : undefined;
   return { memory_calls: calls.length, memory_fault: fault };
+}
+
+function walkFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const name of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, name.name);
+    if (name.isDirectory()) out.push(...walkFiles(p));
+    else out.push(p);
+  }
+  return out;
+}
+
+// Grok json output has no tool list. Count MCP calls from the session events
+// written under GROK_HOME before the run directory is removed.
+export function grokMemoryUse(home) {
+  const events = walkFiles(join(home, "sessions")).filter((p) => p.endsWith("/events.jsonl"));
+  let calls = 0, searches = 0, fault;
+  for (const file of events) {
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      if (!line) continue;
+      let j;
+      try { j = JSON.parse(line); } catch { continue; }
+      if (j.type === "mcp_tool_call_started") calls++;
+      if (j.type === "tool_started" && j.tool_name === "search_tool") searches++;
+      if (j.type === "mcp_tool_call_completed" && j.is_timeout) {
+        fault = `memory call timed out: ${j.server_name ?? ""} ${j.tool_name ?? ""}`.trim();
+      }
+      if ((j.type === "mcp_server_failed" || j.type === "mcp_init_failed") && !fault) {
+        fault = `server ${j.server_name ?? j.name ?? "mcp"} failed to connect`;
+      }
+    }
+  }
+  return { memory_calls: calls, memory_search_calls: searches, memory_fault: fault };
 }
