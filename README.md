@@ -113,7 +113,7 @@ backant-memory forget stm_2026-01-31_1a2b3c4d
 
 Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
 
-The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it.
+The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`.
 
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 

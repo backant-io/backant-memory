@@ -1,7 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, sep } from "node:path";
+import { redact } from "../memory/redact.js";
 import type { RecallHit } from "../tools/memory/recall.js";
+import { deniedFiles } from "./denied.js";
 import { SAFE_PATH } from "./safe-path.js";
 
 /**
@@ -225,13 +227,13 @@ export function placesFromHits(files: string[], hits: RecallHit[]): Map<string, 
   return out;
 }
 
-/** Text of a file inside the repo; null for a link that leaves it, or a large file. */
-function readInside(cwd: string, file: string): string | null {
+/** Text of a file inside the repo; null for a link that leaves it, a large file, or a file that the user closed. */
+function readInside(cwd: string, file: string, denied: (path: string) => boolean): string | null {
   try {
     const root = realpathSync(cwd);
     const p = realpathSync(join(root, file));
     const st = statSync(p);
-    if (!p.startsWith(root + sep) || !st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    if (!p.startsWith(root + sep) || !st.isFile() || st.size > MAX_FILE_BYTES || denied(join(cwd, file)) || denied(p)) return null;
     return readFileSync(p, "utf8");
   } catch { return null; }
 }
@@ -258,7 +260,8 @@ export function prefetch(cwd: string, prompt: string, places: Places, hits: Reca
   if (places.signal < MIN_SIGNAL) return none;
   const cited = placesFromHits(places.files.map((f) => f.file), hits);
   const best = places.files.map((f) => ({ ...f, score: f.score * (1 + 0.3 * (cited.get(f.file)?.weight ?? 0)) })).sort((a, b) => b.score - a.score).slice(0, MAX_FILES);
-  const defs = best.flatMap(({ file }) => { const t = readInside(cwd, file); return t ? definitions(file, t) : []; });
+  const denied = deniedFiles(cwd);
+  const defs = best.flatMap(({ file }) => { const t = readInside(cwd, file, denied); return t ? definitions(file, t) : []; });
   const ranked = rankDefinitions(prompt, defs, cited);
   const top = ranked[0];
   if (!top || top.matched < 2 || (places.vague && !top.named)) return none;
@@ -273,7 +276,10 @@ export function prefetch(cwd: string, prompt: string, places: Places, hits: Reca
   for (const { def, score } of ranked) {
     if (score < top.score * MIN_REL_SCORE || outline.length >= MAX_OUTLINE) break;
     if (isIn(before, def) || isIn(chosen, def)) continue;
-    const w = bestWindow(def, query);
+    const part = bestWindow(def, query);
+    const w = { ...part, lines: redact(part.lines.join("\n")).split("\n") };
+    // A key block became one line: the line numbers after it would be wrong.
+    if (w.lines.length !== part.lines.length) continue;
     const size = w.lines.reduce((a, l) => a + l.length + 5, 0);
     if (chosen.length < MAX_DEFS && chars + size <= room) { chosen.push(w); chars += size; }
     else outline.push(def);
