@@ -130,7 +130,7 @@ export function redactSpoken(text: string, question = ""): string {
   };
   const mixed = (w: string) => w.length >= 8 && !w.includes("/") && [/[a-z]/, /[A-Z]/, /\d/, /[!#$%^&*?@+]/].every((re) => re.test(w));
   const generated = (w: string) => w.length >= 16 && /\d/.test(w) && /[a-z]/i.test(w) && (isRandom(w) || /^[\da-f-]+$/i.test(w));
-  if (/password|passwort|kennwort|passphrase|passcode|secret/i.test(question) && /^\S{6,200}$/.test(text)) return hide(text, (w) => isSecretValue(w, true, false));
+  if (/password|passwort|kennwort|passphrase|passcode|secret/i.test(question) && /^\S{6,200}$/.test(text)) text = hide(text, (w) => isSecretValue(w, true, false) || mixed(w) || generated(w));
   let before = question; // "Here is the password for staging. S3cret!Pass99"
   return redact(text).replace(/[^\n]+?(?:[.!?](?=\s)|\n|$)/g, (sentence) => {
     const told = TOLD.test(before) || TOLD.test(sentence);

@@ -64,8 +64,8 @@ export interface MemoryRowForScore {
   created?: string;
   last_reinforced: string;
   verdict_boost: number;
-  /** 1: saved while the model was down. */
-  no_vector?: number;
+  /** To the cue. null: the row was saved while the model was down. */
+  distance?: number | null;
 }
 
 export interface ScoreWeights {
@@ -228,27 +228,29 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     { ...base, cue: ftsQuery(deps.input.cue) }
   );
 
-  const vecRows = queryJson === null ? [] : await deps.db.all<{ id: string; distance: number }>(
-    `SELECT m.id, vector_distance_cos(m.embedding, vector32(@vec)) AS distance
+  const distance = (row: string) => `vector_distance_cos(${row}embedding, vector32(@vec))`;
+  const nearest = queryJson === null ? [] : await deps.db.all<{ id: string }>(
+    `SELECT m.id
      FROM memory m
      WHERE m.embedding IS NOT NULL ${repoClause} ${tierClause} ${typesClause} ${validityClause}
-     ORDER BY distance ASC LIMIT ${HYBRID_TOP_N}`,
+     ORDER BY ${distance("m.")} ASC LIMIT ${HYBRID_TOP_N}`,
     { ...base, vec: queryJson }
   );
 
   // Batch the row fetch — single IN query instead of N SELECT … WHERE id = ?
   const allIds = new Set<string>();
   for (const r of ftsRows) allIds.add(r.id);
-  for (const r of vecRows) allIds.add(r.id);
+  for (const r of nearest) allIds.add(r.id);
   const idsArr = Array.from(allIds);
 
   let memoryRows = new Map<string, MemoryRowForScore>();
   if (idsArr.length > 0) {
     const placeholders = idsArr.map((_, i) => `@id${i}`).join(",");
-    const rowParams: Record<string, string> = {};
+    const rowParams: Record<string, string> = queryJson === null ? {} : { vec: queryJson };
     idsArr.forEach((id, i) => (rowParams[`id${i}`] = id));
     const rows = await deps.db.all<MemoryRowForScore>(
-      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost, embedding IS NULL AS no_vector
+      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost,
+              ${queryJson === null ? "NULL" : distance("")} AS distance
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
@@ -264,10 +266,12 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   // per-component breakdowns); `top` is the top-k projection actually returned.
   // Deriving `top` from `ranked` makes "trace == returned hits" structural
   // rather than a copy-paste coincidence between two fusion implementations.
+  // Also a row that only the words found has a distance, so it gets its cosine.
+  const vecRows = [...memoryRows.values()].flatMap(({ id, distance: d }) => (d == null ? [] : [{ id, distance: d }]));
   const ranked = combineScoresWithBreakdown({
     ftsRows, vecRows, memoryRows, weights, nowMs, recencyDecayMs, k,
     // A row with no vector can only have the score of its words.
-  }).filter((h) => minScore === undefined || modelError || h.score >= minScore || memoryRows.get(h.id)?.no_vector);
+  }).filter((h) => minScore === undefined || modelError || h.score >= minScore || memoryRows.get(h.id)!.distance == null);
   const top: RecallHit[] = ranked.slice(0, k).map((h) => ({
     id: h.id,
     content: h.content,

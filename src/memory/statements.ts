@@ -80,7 +80,8 @@ export function answersOf(response: unknown): string[] {
     const asked = redactSpoken(noTags(question));
     // The agent wrote the options. An answer of the user can be the password that the question asks for.
     const isOption = questions?.find((q) => q.question === question)?.options?.some((o) => o.label === answer);
-    const told = redactSpoken(noTags(`${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`), isOption ? "" : question);
+    const note = typeof notes === "string" && notes ? ` (${redactSpoken(noTags(notes), question)})` : "";
+    const told = redactSpoken(noTags(answer), isOption ? "" : question) + note;
     // A long question must not push out the answer.
     const text = `Question of the agent: ${cut(asked, MAX_CHARS / 3)} Answer: ${told}`;
     return isAgentOrder(`${asked} ${told}`) ? [] : [cut(text, MAX_CHARS)];

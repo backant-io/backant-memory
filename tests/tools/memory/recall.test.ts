@@ -69,6 +69,19 @@ describe("recall", () => {
     await db.close();
   });
 
+  it("gives a row its cosine also when only its words found it", async () => {
+    // WHY: the vectors give the 50 nearest rows. In a larger store the row with the error code of the prompt
+    // was number 51, had a cosine of 0 and a score below the limit, so the prompt did not get it.
+    const near: Record<string, Float32Array> = { "why does ERR_QX7741 come back": new Float32Array([1, 0, 0, 0]), "ERR_QX7741 is the load balancer": new Float32Array([0.6, 0.8, 0, 0]) };
+    for (let i = 0; i < 55; i++) near[`other text ${i}`] = new Float32Array([0.7, 0.714, 0, 0]);
+    const { db, embedder } = await setupDeterministic(near);
+    for (const content of Object.keys(near).slice(1)) await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
+    const [first] = await recall({ db, embedder, input: { cue: "why does ERR_QX7741 come back", k: 4, min_score: 0.7 } });
+    expect(first!.content).toBe("ERR_QX7741 is the load balancer");
+    expect(first!.score).toBeCloseTo(0.3 + 1.2 * 0.6 + 0.1 + 0.05, 2);
+    await db.close();
+  });
+
   it("leaves out rows below the lowest score, but not when only the words can decide", async () => {
     const { db, client, embedder } = await setupDeterministic({ "near text": new Float32Array([1, 0, 0, 0]), "far text": new Float32Array([0, 1, 0, 0]), "the text": new Float32Array([1, 0, 0, 0]) });
     for (const content of ["near text", "far text"]) await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
