@@ -281,6 +281,53 @@ describe("daemon answer", () => {
   }, 20_000);
 });
 
+describe("what the user tells", () => {
+  const TOLD = "Production deploys go out until Thursday 14:00 only, because nobody watches them on Friday.";
+  const said = async () => {
+    const c = createClient({ url: `file:${dbPath()}` });
+    try { return (await c.execute("SELECT id, content, last_reinforced FROM memory WHERE type = 'user_said' ORDER BY created")).rows; } catch { return []; } finally { c.close(); }
+  };
+  const saved = async (n: number) => {
+    for (let i = 0; i < 100 && (await said()).length < n; i++) await new Promise((r) => setTimeout(r, 100));
+    return said();
+  };
+
+  // WHY: the model saved 13 of 20 facts that a user told it, and the next session knew only those.
+  it("is known to the next session, without a call of the model, and is not repeated in this one", { timeout: 30_000, retry: 2 }, async () => {
+    const ports = { ollama: await ollama() };
+    expect((await run("prompt-recall", promptInput(TOLD, "a"), ports)).out).not.toContain("Thursday");
+    const [row] = await saved(1);
+    expect(row!.content).toBe(TOLD);
+    const ask = "Can I deploy the fix to production on Friday morning?";
+    // The worker notes the row for its session after the write.
+    await expect.poll(() => { try { return readFileSync(join(home, "memory", ".prompt-recall", "a.json"), "utf8"); } catch { return ""; } }, { timeout: 5000 }).toContain(String(row!.id));
+    expect((await run("prompt-recall", promptInput(ask, "a"), ports)).out).not.toContain("Thursday 14:00");
+    const later = (await run("prompt-recall", promptInput(ask, "b"), ports)).out;
+    expect(later).toContain("What the user said in earlier sessions");
+    expect(later).toContain("Thursday 14:00");
+  });
+
+  it("is one row when the user says it again, and a secret in it is not stored", { timeout: 30_000, retry: 2 }, async () => {
+    const ports = { ollama: await ollama() };
+    const told = `${TOLD} The key is ghp_${"a1B2".repeat(9)}.`;
+    await run("prompt-recall", promptInput(told, "a"), ports);
+    const [first] = await saved(1);
+    expect(first!.content).toContain("[redacted]");
+    await run("prompt-recall", promptInput(told, "b"), ports);
+    await expect.poll(async () => (await said())[0]!.last_reinforced, { timeout: 8000 }).not.toBe(first!.last_reinforced);
+    expect(await said()).toHaveLength(1);
+  });
+
+  it("is not saved for a question, for the prompt of a program, and with BACKANT_MEMORY_SAID=off", { timeout: 30_000, retry: 2 }, async () => {
+    const ports = { ollama: await ollama() };
+    await run("prompt-recall", promptInput("Where do we keep the list of the production hosts?", "a"), ports);
+    await run("prompt-recall", promptInput(TOLD, "a"), ports, { BACKANT_MEMORY_SAID: "off" });
+    await run("prompt-recall", promptInput(`${TOLD} `.repeat(20), "a"), ports, { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" });
+    await run("prompt-recall", promptInput(`Last one. ${TOLD}`, "a"), ports);
+    expect((await saved(1)).map((r) => r.content)).toEqual([`Last one. ${TOLD}`]);
+  });
+});
+
 describe("code for the prompt, through the built hooks", () => {
   const CODE = "export function sendColdEmail(lane: string) {\n  return postal.queue(lane);\n}\n";
   const context = (r: Result) => (r.out ? JSON.parse(r.out).hookSpecificOutput : {});
@@ -307,7 +354,7 @@ describe("code for the prompt, through the built hooks", () => {
     const port = await listen(createHttpServer((q, res) => {
       let body = "";
       q.on("data", (c) => (body += c)).on("end", () => {
-        const isQuestion = (JSON.parse(body) as { input: string }).input.startsWith("Instruct:");
+        const isQuestion = (JSON.parse(body) as { input: string }).input.includes("find the source code");
         if (isQuestion) asked++;
         // The prompt is near to nothing: the words alone would show the code.
         if (!isQuestion || !slow) res.end(JSON.stringify({ embeddings: [isQuestion ? VEC.map((x) => -x) : VEC] }));

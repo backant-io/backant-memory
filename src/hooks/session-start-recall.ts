@@ -1,4 +1,4 @@
-import { isHookEntry } from "./is-entry.js";
+import { isHeadless, isHookEntry } from "./is-entry.js";
 import { clip } from "./clip.js";
 import { daemonGet } from "./daemon-get.js";
 import { readFileSync } from "node:fs";
@@ -59,7 +59,7 @@ export function chooseCues(taskState: TaskStateForCues | null): string[] {
 
 /** Row types that get their own digest section (or are never embedded) and so
  *  must not also compete for the cue-recall lines. */
-const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state"]);
+const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state", "user_said"]);
 
 const DIGEST_MAX_ROWS = 6;
 const DIGEST_MAX_CHARS = 300;
@@ -129,7 +129,7 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
  * try again. A store without a daemon has no brief, so it costs nothing there.
  */
 export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk");
+  return !isHeadless(env);
 }
 
 export async function buildDigestForCwd(

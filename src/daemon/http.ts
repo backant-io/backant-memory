@@ -91,8 +91,8 @@ export async function startHttpDaemon(opts: DaemonOptions) {
           if (cue) {
             const db = await openStoreForCwd(cwd);
             repo = db.repo;
-            const { recall } = await import("../tools/memory/recall.js");
-            hits = await recall({ db, embedder: opts.server.embedder, caller, input: { cue, k } });
+            const { recallForPrompt } = await import("../memory/statements.js");
+            hits = await recallForPrompt({ db, embedder: opts.server.embedder, caller, input: { cue, k } });
           }
         } catch {
           /* recall must never break a prompt */

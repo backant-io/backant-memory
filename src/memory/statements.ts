@@ -1,0 +1,72 @@
+import { cut } from "../hooks/clip.js";
+import { DEFAULT_EMBEDDING_MODEL, resolvePaths } from "../paths.js";
+import type { Embedder } from "../ollama/embeddings.js";
+import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.js";
+import { writeStm } from "../tools/memory/write-stm.js";
+import type { MemoryDb } from "./libsql-db.js";
+
+const MAX_CHARS = 1200;
+/** A longer prompt in a session with no person comes from a program. */
+const MAX_HEADLESS_CHARS = 1000;
+const MIN_WORDS = 5;
+const MIN_WORDS_NO_RULE = 12;
+
+const MAX_SAID = 4;
+/**
+ * The lowest score that a prompt shows, for rows of the agent and for words of the user. Measured
+ * with labelled rows of 438 real prompts: the limits remove a quarter of the rows, and with them 2 of
+ * 107 and 0 of 80 rows that the agent had to know. Another embedding model has other numbers.
+ */
+const MIN_SCORE = 0.7;
+const MIN_SCORE_SAID = 0.75;
+/** They come at session start, and a prompt never shows them. */
+const NOT_FOR_PROMPTS = ["user_said", "session_summary", "handoff_brief", "task_state"];
+
+/** Words of a decision, a rule or a reason, in English and German. For other languages the length decides. */
+const RULE = /\b(?:should(?:n'?t)?|must|needs? to|ha(?:s|ve) to|always|never|only|don'?t|do not|no need|instead|because|since|rather|prefer|wants?|goal|rule|every|from now on|we|our|not allowed|soll(?:en|te|ten)?|muss|müssen|immer|nie|niemals|nur|keine?[nrms]?|weil|wir|unsere?[nrms]?)\b/i;
+
+/** Code, tags and what stands in them (a pasted text, a report of the client) are not words of the user. */
+const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+/**
+ * What the user tells in a prompt that can stay true after its task ("we deploy until Thursday
+ * only"), or null. The model does not save it reliably: with the shipped instructions it kept 13
+ * of 20 told facts, and each fact that was not saved was lost for the next session.
+ *
+ * In 600 real prompts of one developer 25% had such a statement. This rule finds 9 of 10 of them
+ * and takes 54% of all prompts. The others cost little: a row shows only next to a similar prompt.
+ */
+export function lastingStatement(prompt: string, headless = false): string | null {
+  if (headless && prompt.length > MAX_HEADLESS_CHARS) return null;
+  const all = prompt.replace(NOT_OWN, " ").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  const lasting = all.filter((s) => {
+    const words = s.split(/\s+/).length;
+    return !s.endsWith("?") && (words >= MIN_WORDS_NO_RULE || (words >= MIN_WORDS && RULE.test(s)));
+  });
+  if (!lasting.length) return null;
+  const text = all.join(" ");
+  return text.length <= MAX_CHARS ? text : cut(lasting.join(" "), MAX_CHARS);
+}
+
+/**
+ * What a prompt gets: the rows of the agent, and words of the user in places of their own.
+ * Words of the user look like a prompt, so in one list they would push out what the agent verified.
+ */
+export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
+  const { cue, k } = deps.input;
+  const limit = (min: number) => (resolvePaths().embeddingModel === DEFAULT_EMBEDDING_MODEL ? min : undefined);
+  const found = await Promise.allSettled([
+    recall({ ...deps, input: { cue, k, not_types: NOT_FOR_PROMPTS, min_score: limit(MIN_SCORE) } }),
+    recall({ ...deps, input: { cue, k: MAX_SAID, types: ["user_said"], min_score: limit(MIN_SCORE_SAID) } }),
+  ]);
+  if (found.every((r) => r.status === "rejected")) throw (found[0] as PromiseRejectedResult).reason;
+  return found.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+}
+
+/** A sentence that the user says in each session is one row, with the time of the last one. */
+export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date()): Promise<{ id: string }> {
+  const same = await db.get<{ id: string }>("SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ? AND valid_to IS NULL", [db.repo, text]);
+  if (!same) return writeStm({ db, embedder, input: { type: "user_said", content: text, sources: ["hook:UserPromptSubmit"] }, now });
+  await db.run("UPDATE memory SET created = ?, last_reinforced = ? WHERE id = ?", [now().toISOString(), now().toISOString(), same.id]);
+  return same;
+}

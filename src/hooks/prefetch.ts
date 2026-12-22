@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileS
 import { basename, join, sep } from "node:path";
 import { isEnglish, OTHER } from "../memory/languages.js";
 import { redactFile } from "../memory/redact.js";
+import { asQuestion } from "../ollama/embeddings.js";
 import type { RecallHit } from "../tools/memory/recall.js";
 import { deniedFiles } from "./denied.js";
 
@@ -43,7 +44,7 @@ const MIN_NEAR_STRONG = 0.4;
 const STRONG_SIGNAL = 0.9;
 const COMPARED = 8;
 const COMPARED_CHARS = 120;
-const QUESTION = "Instruct: Given a message to a coding agent, find the source code that the message is about\nQuery: ";
+const TASK = "Given a message to a coding agent, find the source code that the message is about";
 const GIT_TIMEOUT_MS = 2_000;
 const SLOW_LIMIT = 2;
 const SLOW_PAUSE_MS = 24 * 60 * 60 * 1000;
@@ -298,7 +299,7 @@ export async function compare(cwd: string, prompt: string, places: Places, embed
     .map(({ def }) => `${def.file} ${def.name} ${def.lines.slice(0, 2).join(" ")}`.replace(/\s+/g, " ").slice(0, COMPARED_CHARS)).join("\n");
   if (!outline) return places;
   // The model gives vectors of length 1.
-  const [q, code] = await Promise.all([embed(QUESTION + prompt), embed(outline)]);
+  const [q, code] = await Promise.all([embed(asQuestion(prompt, TASK)), embed(outline)]);
   return { ...places, near: q.reduce((sum, x, i) => sum + x * code[i]!, 0) };
 }
 

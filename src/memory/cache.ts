@@ -5,6 +5,8 @@ export interface CacheKeyInput {
   cue: string;
   tier?: string;
   types?: string[];
+  not_types?: string[];
+  min_score?: number;
   repo?: string;
   /** Hit count of the call: the cached list is cut to it, so a larger k needs its own entry. */
   k?: number;
@@ -15,6 +17,8 @@ export function cacheKey(input: CacheKeyInput): string {
     cue: input.cue,
     tier: input.tier ?? "any",
     types: [...(input.types ?? [])].sort(),
+    ...(input.not_types?.length && { not_types: [...input.not_types].sort() }),
+    min_score: input.min_score,
     repo: input.repo ?? "",
     k: input.k,
   };

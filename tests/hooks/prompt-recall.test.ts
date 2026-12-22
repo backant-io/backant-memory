@@ -83,6 +83,16 @@ describe("formatAge", () => {
 });
 
 describe("formatPromptRecall", () => {
+  it("shows the words of the user with their time, oldest first: a later one replaces an earlier one", () => {
+    const told = (content: string, created: string) => hit({ type: "user_said", content, created, sources: ["hook:UserPromptSubmit"] });
+    const out = formatPromptRecall("o/r", [told("The last deploy is Wednesday noon.", "2026-12-22T16:30:00Z"), told("The last deploy is Thursday 14:00.", "2026-12-22T09:05:00Z")], NOW);
+    expect(out.match(/\d{4}-\d\d-\d\d \d\d:\d\d: .*/g)!.map((l) => l.slice(18))).toEqual(["The last deploy is Thursday 14:00.", "The last deploy is Wednesday noon."]);
+    expect(out).toContain("a later one replaces an earlier one");
+    // Alone they need no instructions about cited files.
+    expect(out).not.toContain("cited files");
+    expect(formatPromptRecall("o/r", [hit({}), told("x", "2026-12-22T09:05:00Z")], NOW)).toMatch(/cited files[^]*earlier sessions/);
+  });
+
   it("renders hits with tier/type/age/id and a reinforce footer; episodes are compacted", () => {
     const out = formatPromptRecall("backant-io/x", [
       hit({}),

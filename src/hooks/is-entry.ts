@@ -1,5 +1,8 @@
 import { basename } from "node:path";
 
+/** `claude -p` and the Agent SDK: no person sits in front of the session. */
+export const isHeadless = (env: NodeJS.ProcessEnv = process.env): boolean => (env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk");
+
 /**
  * True only when this hook's own file is the script node was started with.
  * `import.meta.url === pathToFileURL(argv[1])` is not enough: the bundler inlines

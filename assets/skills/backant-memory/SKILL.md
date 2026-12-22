@@ -9,6 +9,7 @@ Repo-scoped, local-first memory from the `backant-memory` MCP server (per-sessio
 
 ## What happens automatically (no call needed)
 - **Every prompt** is recalled against: hits arrive as `## Memory recall — <repo>` with `[tier · type · age] … (id)`. Read them; older hits may be stale.
+- **What the user tells you** (a decision, a rule, a fact) is saved word for word, as type `user_said`. Do not save it again.
 - **Session start** injects the last session's summary ("Last session — resume here"), any handoff brief, and a digest of durable repo knowledge.
 - **PreCompact / session end** writes one deterministic `session_summary` (what happened — not what you learned).
 

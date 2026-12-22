@@ -1,5 +1,14 @@
 import { OllamaClient } from "./client.js";
 import { redact } from "../memory/redact.js";
+import { resolvePaths } from "../paths.js";
+
+/**
+ * The form of a question that qwen3-embedding was trained with. A stored text has no such form.
+ * For other models the text stays as it is.
+ */
+export function asQuestion(text: string, task = "Given a web search query, retrieve relevant passages that answer the query"): string {
+  return resolvePaths().embeddingModel.startsWith("qwen3-embedding") ? `Instruct: ${task}\nQuery: ${text}` : text;
+}
 
 export interface EmbedderOptions {
   client: OllamaClient;
