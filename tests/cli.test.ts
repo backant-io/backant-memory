@@ -155,7 +155,7 @@ describe("doctor hook checks", () => {
   it("wants each event to run its hook one time, from a file that exists", () => {
     const dir = join(mkdtempSync(join(tmpdir(), "doc tor-")), "hooks");
     mkdirSync(dir);
-    const entry = (f: string, d = dir) => ({ hooks: [{ command: `/usr/bin/node "${d}/${f}.js"` }] });
+    const entry = (f: string, d = dir, node = process.execPath) => ({ hooks: [{ command: `"${node}" "${d}/${f}.js"` }] });
     for (const f of ["session-start-recall", "prompt-recall", "session-summary"]) writeFileSync(join(dir, `${f}.js`), "");
     const good = {
       SessionStart: [entry("session-start-recall")], UserPromptSubmit: [entry("prompt-recall")], PreToolUse: [entry("prompt-recall")],
@@ -167,5 +167,7 @@ describe("doctor hook checks", () => {
     expect(failed({ ...good, PreToolUse: [] })).toEqual(["PreToolUse"]);
     expect(failed({ ...good, SessionEnd: [entry("session-summary", "/gone/hooks")] })).toEqual(["SessionEnd"]);
     expect(failed({ ...good, UserPromptSubmit: [entry("prompt-recall"), entry("prompt-recall")] })).toEqual(["UserPromptSubmit"]);
+    // `brew upgrade node` deletes the folder of the old version.
+    expect(failed({ ...good, PreCompact: [entry("session-summary", dir, "/gone/Cellar/node/25.9.0/bin/node")] })).toEqual(["PreCompact"]);
   });
 });

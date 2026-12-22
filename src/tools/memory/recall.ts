@@ -5,7 +5,7 @@ import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/
 import { isHostileRow } from "../../memory/neutralize.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
-import { buildTraceResults, traceInsertStatement } from "../../memory/recall-trace.js";
+import { buildTraceResults, oldTracesStatement, traceInsertStatement } from "../../memory/recall-trace.js";
 
 export interface RecallInput {
   cue: string;
@@ -305,7 +305,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     timestamp,
   });
   try {
-    await deps.db.batch([opsLog, trace]);
+    await deps.db.batch([opsLog, trace, oldTracesStatement(timestamp)]);
   } catch (err) {
     // Trace is best-effort. If the batch fails, still record the ops-log row
     // alone so recall-compliance metrics are not lost, and warn.

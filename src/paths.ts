@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 export interface ResolvedPaths {
   home: string;          // BACKANT_MEMORY_HOME, default ~/.claude/kairos (shared with kairos, spec D4)
@@ -8,6 +9,20 @@ export interface ResolvedPaths {
   tokenPath: string;     // <home>/memory/.backant-memory-token
   ollamaUrl: string;     // BACKANT_MEMORY_OLLAMA_URL ?? KAIROS_OLLAMA_URL ?? http://127.0.0.1:11434
   embeddingModel: string;// BACKANT_MEMORY_EMBEDDING_MODEL ?? KAIROS_EMBEDDING_MODEL ?? qwen3-embedding:0.6b
+}
+
+/**
+ * The node that the hooks and the service start with. process.execPath is the real file, and
+ * with Homebrew that is `Cellar/node/<version>/bin/node`: the next upgrade deletes it, and then
+ * no hook and no service starts. So take the link in PATH that leads to the same file.
+ */
+export function nodePath(path = process.env.PATH ?? "", exec = process.execPath): string {
+  for (const dir of path.split(delimiter)) {
+    try {
+      if (isAbsolute(dir) && realpathSync(join(dir, "node")) === realpathSync(exec)) return join(dir, "node");
+    } catch { /* no node here */ }
+  }
+  return exec;
 }
 
 export const defaultHome = () => join(homedir(), ".claude/kairos");
