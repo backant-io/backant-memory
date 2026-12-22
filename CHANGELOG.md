@@ -13,6 +13,8 @@ Upgrade notes:
 
 Changes:
 
+- The list of the nine tools, which each session and subagent loads, is 41% smaller: 7,636 to 4,497 characters. Names and parameters are the same.
+- `memory_graph` propose works without `dream_source_id`. Before, it failed with a database error. `procedure` and `memory_graph` name the fields that a call omits.
 - The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
 - The code in the prompt follows your `Read(...)` rules in `permissions.deny` (user, project, local and managed settings), and a secret in it becomes `[redacted]`.
 - A PreToolUse hook on the Agent tool gives a subagent the recall and the code for its own prompt.

@@ -10,7 +10,7 @@ A vectorized long-term memory MCP server (`backant-memory`) is available in this
 - `procedure` with `action: "propose"` — after a verified multi-step success worth repeating.
 Do NOT write restatements of the diff, file listings, or anything greppable — write what is not derivable from the code.
 
-**Maintain.** Reinforce what proved useful (`memory_reinforce`); revise/promote/demote with `memory_edit`; relationships with `memory_graph`; `task_state` for long-running plans; `memory_maintain` for hygiene.
+**Maintain.** Revise/promote/demote with `memory_edit`; relationships with `memory_graph`; `task_state` for long-running plans; `memory_maintain` for hygiene.
 
 **Session summaries are automatic.** A `PreCompact`/`SessionEnd` hook writes one deterministic `session_summary` per session (prompts, files touched, outcome); the next session sees it as "## Last session — resume here". It records what happened, not what you learned — durable lessons still need `memory_write` with `tier: "ltm"`.
 
