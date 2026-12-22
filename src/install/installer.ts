@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync } from "node:fs";
 import { defaultHome, resolvePaths } from "../paths.js";
 import { ensureToken } from "../daemon/token.js";
-import { installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
+import { hasLaunchd, installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
 import { upsertManagedBlock, removeManagedBlock } from "./claude-md.js";
 import { registerHook, unregisterHook, type HookEvent, assertCompactWindow, setCompactWindow } from "./hook-registration.js";
@@ -78,7 +78,8 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   const binPath = o.binPath ?? defaultBinPath();
 
   const token = ensureToken(join(home, "memory", ".backant-memory-token"));
-  await installService({
+  // A test gives its own exec.
+  if (hasLaunchd || o.exec) await installService({
     exec: o.exec,
     port,
     launchAgentsDir: o.launchAgentsDir,
