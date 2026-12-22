@@ -34,6 +34,12 @@ You open Claude Code in a repo and three things happen on their own.
 
 Your agent also has the nine tools below, and the block `install` adds to your global `CLAUDE.md` tells it when to use them: recall before deciding, write after verifying.
 
+## What you save
+
+How do we know you can trust it: we asked Claude Code the same 78 questions about 8 codebases, once plain and once with backant-memory, and a blind judge graded every answer. With the code from the prompt hook it used 34% fewer tokens, was 20% faster and cost 34% less, and 168 of 282 answers were completely right against 161 of 282 for plain Claude Code. The public questions, the script and the numbers for other memory systems are in [`eval/results/LEADERBOARD.md`](./eval/results/LEADERBOARD.md).
+
+These were short questions about code. On a long task your agent reads a lot more code than 8 functions and the share you save gets smaller.
+
 ## How the memory works
 
 Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically.

@@ -126,7 +126,18 @@ Repos that were not used for tuning: 24 questions about two private repos (870 a
 | `code` | -32% [-42, -20] | -38% | -20% [-27, -13] | -37% [-44, -29] | 44/48 |
 | `auto` | -38% [-47, -26] | -45% | -23% [-30, -15] | -40% [-48, -31] | 43/48 |
 
-What is not proven: the gain from saved answers. See the end of the competitor ranking for all runs together.
+Final confirmation on the sealed TEST set (requests and axum, 18 tasks), one time with the final build `1cfc392`, 3 repetitions, 216 runs, no failed run:
+
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | correct |
+|---|---|---|---|---|---|---|
+| `none` | 86.3K | | 5.4 | 16.0 s | $0.078 | 26/54 |
+| `code` | -33% [-42, -21] | -38% / -26% / -34% | -43% [-51, -33] | -18% [-22, -13] | -31% [-39, -21] | 26/54 |
+| `auto` | -30% [-40, -19] | -31% / -25% / -33% | -42% [-52, -29] | -16% [-22, -10] | -20% [-34, -5] | 29/54 |
+| `log`: all answers of earlier sessions at the start | +9% [-3, +21] | +10% / +5% / +11% | -1% [-10, +10] | +7% [+1, +13] | +28% [+16, +40] | 31/54 |
+
+All sets together, 78 tasks in 8 repos, 282 answers for each arm: `code` -34% [-39, -28] tokens, -45% [-50, -40] turns, -20% [-24, -17] time, -34% [-39, -29] cost, 168 against 161 correct.
+
+What is not proven: the gain from saved answers. `auto` against `code` in the same 78 tasks: -3% [-7, +3] tokens; pass 1 -3%, pass 2 +3% [-3, +11], pass 3 -8% [-15, -1]; 169 against 168 correct.
 
 What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
 
@@ -158,8 +169,6 @@ One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetiti
 | `basic`, basic-memory | +182% [+161, +208] | +191% / +181% / +175% | +80% | +158% | 14/36 | 2.6 |
 
 Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
-
-What saved answers add to our hook, all runs together (5 repetitions on DEV and 2 on two private repos, 60 tasks): -4% [-10, +2] tokens. Pass 2 +4% [-4, +15], pass 3 -10% [-19, -1]. Not proven.
 
 ## Long sessions (Claude Code runner, 2026-12-22)
 
