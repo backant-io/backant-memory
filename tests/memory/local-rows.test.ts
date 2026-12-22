@@ -134,6 +134,31 @@ describe("repos without a github.com origin", () => {
     await two.db.close();
     expect(await count()).toBe(0);
   });
+
+  it("forget cleans both files when only one has the row, and names a plan that has a different id in the other file", async () => {
+    // WHY: "deleted" is false while a copy of the text is in a cache of the other file or in the original of an adopted plan.
+    const dir = join(root, "memory");
+    await oldStore(async (db) => {
+      await observe(db, "billing key old", ["src/pay.ts"]);
+      await taskStateWrite({ db, embedder, input: { epic_id: "e1", title: "ship", status: "active", plan: [], touched: [] } as never });
+    });
+    const { db, repo: key } = await open(repo("gh", "https://user:tok@github.com/o/gh.git"));
+    const store = { db, repo: key, embedder };
+    const { rows } = await runAdopt(store, {}, dir);
+    const id = rows.find((r) => r.content.includes("billing"))!.id;
+    await db.run("INSERT INTO recall_cache (cue_hash, result, memory_seq_at_recall, created) VALUES ('x', 'billing key old', 0, '2026-01-01')");
+    expect(await runForgetAll(store, { id }, dir)).toMatchObject({ ids: [], old_store: { ids: [id] } });
+    expect(await db.all("SELECT * FROM recall_cache")).toEqual([]);
+
+    await runAdopt(store, { all: true }, dir);
+    const plan = (await db.get<{ id: string }>("SELECT id FROM memory WHERE type = 'task_state'"))!.id;
+    await expect(runForgetAll(store, { id: plan }, dir)).rejects.toThrow(/ts___local___e1/);
+    expect(await count()).toBe(1);
+    await runForgetAll(store, { id: "ts___local___e1" }, dir);
+    expect(await count()).toBe(0);
+    await expect(runForgetAll(store, { id: plan }, dir)).rejects.toThrow(/no memory with id/);
+    await db.close();
+  });
 });
 
 describe("deriveIdentity without a github.com origin", () => {

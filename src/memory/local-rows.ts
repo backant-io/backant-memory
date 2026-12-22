@@ -12,7 +12,9 @@ import { deriveIdentity, gitCommonDir, readOrigin, sanitizeNamespace, SHARED_LOC
 const DONE = "local_rows_assigned";
 /** taskStateId() of the old key: the id of a task_state row holds the repo. */
 const OLD_TASK_ID = `ts_${SHARED_LOCAL_KEY}_`;
-const newId = (id: string, repo: string) => (id.startsWith(OLD_TASK_ID) ? `ts_${sanitizeNamespace(repo)}_${id.slice(OLD_TASK_ID.length)}` : id);
+const taskId = (repo: string) => `ts_${sanitizeNamespace(repo)}_`;
+export const newId = (id: string, repo: string) => (id.startsWith(OLD_TASK_ID) ? taskId(repo) + id.slice(OLD_TASK_ID.length) : id);
+export const oldId = (id: string, repo: string) => (id.startsWith(taskId(repo)) ? OLD_TASK_ID + id.slice(taskId(repo).length) : id);
 
 export interface OldRow { id: string; type: string; tier: string; content: string; sources: string; created: string; last_reinforced: string }
 export const oldLocalRows = (db: MemoryDb) => db.all<OldRow>("SELECT * FROM memory WHERE repo = ? ORDER BY created", [SHARED_LOCAL_KEY]);

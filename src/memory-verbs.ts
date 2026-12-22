@@ -4,7 +4,7 @@ import { resolvePaths } from "./paths.js";
 import { buildMemoryContext } from "./memory/context.js";
 import { openMemoryDb, type MemoryDb } from "./memory/libsql-db.js";
 import { deriveIdentity, readOrigin, SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
-import { copyRows, giveRows, oldLocalRows, type OldRow } from "./memory/local-rows.js";
+import { copyRows, giveRows, newId, oldId, oldLocalRows, type OldRow } from "./memory/local-rows.js";
 import { Embedder } from "./ollama/embeddings.js";
 import { OllamaClient } from "./ollama/client.js";
 import { recall, type RecallHit } from "./tools/memory/recall.js";
@@ -280,10 +280,16 @@ async function emptyWal(db: MemoryDb): Promise<boolean> {
  * history and the edges. With `match`, also the text in the other tables.
  * `match` without `yes` deletes nothing and only names and counts the rows.
  */
-export async function runForget(
-  store: CliStore,
-  opts: { id?: string; match?: string; yes?: boolean }
-): Promise<{ ids: string[]; other_rows: Record<string, number>; deleted: boolean }> {
+export async function runForget(store: CliStore, opts: ForgetOptions): Promise<Forgotten> {
+  const done = await purge(store, opts);
+  if (opts.id && done.ids.length === 0) throw new Error(`no memory with id ${opts.id}`);
+  return done;
+}
+
+interface ForgetOptions { id?: string; match?: string; yes?: boolean }
+interface Forgotten { ids: string[]; other_rows: Record<string, number>; deleted: boolean }
+
+async function purge(store: CliStore, opts: ForgetOptions): Promise<Forgotten> {
   if (Boolean(opts.id) === Boolean(opts.match)) throw new Error("forget needs an <id> or --match <text>, not both");
   const { db } = store;
   // Find with all(), delete by id: run() and batch() redact what they bind, so a
@@ -336,23 +342,29 @@ export async function runForget(
       `deleted: ${ids.join(", ") || "no memory row"}. But another process uses the store, so the old text can stay in its -wal file. Run the same command again.`
     );
   }
-  if (opts.id && ids.length === 0) throw new Error(`no memory with id ${opts.id}`);
   return { ids, other_rows, deleted: true };
 }
 
 /** The same for the shared file of 0.4.1: an adopted row has its original there, and a secret can be in an old row. */
-export async function runForgetAll(store: CliStore, opts: Parameters<typeof runForget>[1], dbDir = resolvePaths().dbDir): Promise<Awaited<ReturnType<typeof runForget>> & { old_store?: { ids: string[]; other_rows: Record<string, number> } }> {
+export async function runForgetAll(store: CliStore, opts: ForgetOptions, dbDir = resolvePaths().dbDir): Promise<Forgotten & { old_store?: Omit<Forgotten, "deleted"> }> {
   const file = join(dbDir, `ns-${SHARED_LOCAL_KEY}.db`);
   if (!existsSync(file)) return runForget(store, opts);
   const db = await openMemoryDb({ localPath: file, repo: SHARED_LOCAL_KEY });
   try {
     if ((await fileOf(store.db)) === (await fileOf(db))) return await runForget(store, opts);
-    const old = { db, repo: SHARED_LOCAL_KEY } as CliStore;
-    const isIn = async (s: CliStore) => Boolean(await s.db.get("SELECT 1 AS x FROM memory WHERE id = ?", [opts.id ?? ""]));
-    // By id: only the stores that have it. In none: the error of runForget is correct.
-    const here = opts.id && !(await isIn(store)) && (await isIn(old)) ? { ids: [], other_rows: {}, deleted: true } : await runForget(store, opts);
-    if (opts.id && !(await isIn(old))) return here;
-    const { ids, other_rows } = await runForget(old, opts);
-    return { ...here, old_store: { ids, other_rows } };
+    const old = { ...store, db, repo: SHARED_LOCAL_KEY };
+    // Both files, also when only one has the row or the first one fails: a cache or a search index can hold its text.
+    const done = await Promise.allSettled([purge(store, opts), purge(old, opts)]);
+    const errors = done.flatMap((r) => (r.status === "rejected" ? [(r.reason as Error).message] : []));
+    const [here, there] = done.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    // The copy of a plan has a different id. It can also be the plan of another repo with the same epic: name it, do not delete it.
+    for (const [s, id] of opts.id ? ([[store, newId(opts.id, store.repo)], [old, oldId(opts.id, store.repo)]] as const) : []) {
+      if (id !== opts.id && (await s.db.get("SELECT 1 AS x FROM memory WHERE id = ?", [id]))) {
+        errors.push(`deleted: ${opts.id}. But a plan with the same epic is stored as ${id}. If it is a copy, run forget with that id too.`);
+      }
+    }
+    if (errors.length) throw new Error([...new Set(errors)].join("\n"));
+    if (opts.id && !here!.ids.length && !there!.ids.length) throw new Error(`no memory with id ${opts.id}`);
+    return { ...here!, old_store: { ids: there!.ids, other_rows: there!.other_rows } };
   } finally { await db.close(); }
 }
