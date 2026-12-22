@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
@@ -26,6 +26,21 @@ describe("openMemoryDb (libSQL local file)", () => {
     expect(names).toContain("memory_ops_log");
     expect(names).not.toContain("memory_vec");
     await db.close();
+  });
+
+  it("is private, because it holds the words of the user, and keeps a mode that somebody chose", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-"));
+    const file = (n: string) => join(tempDir, n);
+    const mode = (n: string) => (statSync(file(n)).mode & 0o777).toString(8);
+    writeFileSync(file("old.db"), "", { mode: 0o644 });
+    writeFileSync(file("team.db"), "");
+    chmodSync(file("team.db"), 0o660);
+    for (const n of ["new.db", "old.db", "team.db"]) {
+      const db = await openMemoryDb({ localPath: file(n) });
+      expect(mode(`${n}-wal`), n).toBe(mode(n));
+      await db.close();
+    }
+    expect(["new.db", "old.db", "team.db"].map(mode)).toEqual(["600", "600", "660"]);
   });
 
   it("is idempotent (safe to open twice)", async () => {

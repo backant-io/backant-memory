@@ -37,7 +37,7 @@ src/
   hooks/             the three Claude Code hooks: session-start-recall,
                      prompt-recall, session-summary
   daemon/            launchd plist, supervisor, bearer token, http routes
-                     (/healthz, /digest, /recall, /mcp)
+                     (/healthz, /digest, /recall-prompt, /mcp)
   install/           what `install` writes: mcp registration, hooks,
                      the CLAUDE.md block, the skill
   ollama/            embedding client, model install, health, tier detection

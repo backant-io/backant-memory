@@ -206,6 +206,7 @@ describe("prefetch", () => {
       "Wie wird das Session-Cookie signiert, und was passiert mit dem alten Schlüssel, wenn ich SECRET_KEY ändere?",
       "Comment est signé le cookie de session, et que devient l'ancienne clé quand je change SECRET_KEY ?",
       "¿Cómo se firma la cookie de session y qué pasa con la clave antigua si cambio SECRET_KEY?",
+      "Как подписывается session cookie и что будет со старым ключом, если я изменю SECRET_KEY?",
     ]) expect((await ask(p)).text, p).toContain("def sign_cookie(");
     for (const p of ["Danke, das ist gut. Mach bitte weiter mit dem nächsten Punkt.", "Schreib den Text für den Kunden in einem freundlichen Ton", "Merci, continue avec le point suivant"]) expect((await ask(p)).text, p).toBe("");
   });

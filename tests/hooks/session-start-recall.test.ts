@@ -132,6 +132,17 @@ describe("buildDigestForCwd", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps a place for the knowledge when the user said many similar things", async () => {
+    // WHY: the words of the user are not in the digest. They were taken out after the search, so 4 of them left no line.
+    const dir = mkdtempSync(join(tmpdir(), "bam-hook-"));
+    const db = await openMemoryDb({ localPath: join(dir, "m.db") });
+    await writeStm({ db, embedder: fakeEmbedder, input: { type: "fact", content: "The deployment runs with make release and takes some minutes in the pipeline of the team", sources: [] } });
+    for (let i = 0; i < 30; i++) await writeStm({ db, embedder: fakeEmbedder, fromUser: true, input: { type: "user_said", content: `deployment production deploy release architecture decisions conventions known issues failures ${i}`, sources: ["hook:UserPromptSubmit"] } });
+    expect(await buildDigestForCwd(dir, { db, embedder: fakeEmbedder })).toContain("make release");
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("still builds the digest when the active task_state has no touched list", async () => {
     // WHY: task_state's touched is optional in the MCP schema. A row without it
     // made deriveDecisionCues throw, the daemon swallowed the error and every

@@ -64,6 +64,8 @@ export interface MemoryRowForScore {
   created?: string;
   last_reinforced: string;
   verdict_boost: number;
+  /** 1: saved while the model was down. */
+  no_vector?: number;
 }
 
 export interface ScoreWeights {
@@ -246,7 +248,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     const rowParams: Record<string, string> = {};
     idsArr.forEach((id, i) => (rowParams[`id${i}`] = id));
     const rows = await deps.db.all<MemoryRowForScore>(
-      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost
+      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost, embedding IS NULL AS no_vector
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
@@ -264,7 +266,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   // rather than a copy-paste coincidence between two fusion implementations.
   const ranked = combineScoresWithBreakdown({
     ftsRows, vecRows, memoryRows, weights, nowMs, recencyDecayMs, k,
-  }).filter((h) => minScore === undefined || modelError || h.score >= minScore);
+    // A row with no vector can only have the score of its words.
+  }).filter((h) => minScore === undefined || modelError || h.score >= minScore || memoryRows.get(h.id)?.no_vector);
   const top: RecallHit[] = ranked.slice(0, k).map((h) => ({
     id: h.id,
     content: h.content,

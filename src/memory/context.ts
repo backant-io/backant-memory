@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { openMemoryDb, type MemoryDb, type OpenOpts } from "./libsql-db.js";
-import { deriveIdentity, readOrigin } from "./repo-identity.js";
+import { deriveIdentity, GIT_FAST_MS, readOrigin } from "./repo-identity.js";
 import { assignKnownRows } from "./local-rows.js";
 import { resolveConnection } from "./provision.js";
 import { assertEmbeddingModel } from "./embedding-consistency.js";
@@ -39,8 +39,9 @@ export async function buildMemoryContext(opts: {
   busy?: Pick<OpenOpts, "busyTimeoutMs" | "busyRetries">;
 }): Promise<MemoryContext> {
   // undefined → derive from the workspace; explicit null → treat as no origin.
-  const origin = opts.originUrl !== undefined ? opts.originUrl : readOrigin(opts.workspaceCwd);
-  const identity = deriveIdentity(origin, opts.workspaceCwd);
+  const timeout = opts.busy && GIT_FAST_MS; // a user waits
+  const origin = opts.originUrl !== undefined ? opts.originUrl : readOrigin(opts.workspaceCwd, timeout);
+  const identity = deriveIdentity(origin, opts.workspaceCwd, timeout);
   const kairosHome = opts.kairosHome ?? join(homedir(), ".claude/kairos");
   const token = opts.token ?? loadCredentials()?.access_token ?? null;
 

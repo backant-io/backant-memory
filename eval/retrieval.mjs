@@ -15,7 +15,7 @@ for (const t of tasks) {
   const gold = (t.evidence ?? []).filter((e) => /^(ltm|stm)_/.test(e));
   if (!gold.length) continue;
   n++;
-  const url = `http://127.0.0.1:${port}/recall?cwd=${encodeURIComponent(t.repo_dir)}&cue=${encodeURIComponent(t.prompt.replace(/\s+/g, " ").slice(0, 600))}&k=${k}&caller=eval`;
+  const url = `http://127.0.0.1:${port}/recall-prompt?cwd=${encodeURIComponent(t.repo_dir)}&cue=${encodeURIComponent(t.prompt.replace(/\s+/g, " ").slice(0, 600))}&k=${k}&caller=eval`;
   const j = await (await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).json();
   const ids = (j.hits ?? []).map((h) => h.id);
   const rank = ids.findIndex((id) => gold.includes(id)) + 1;

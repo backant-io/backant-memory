@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { gitCommonDir } from "../memory/repo-identity.js";
+import { GIT_FAST_MS, gitCommonDir } from "../memory/repo-identity.js";
 import { claudePaths } from "../paths.js";
 
 /**
@@ -71,7 +71,8 @@ export function deniedFiles(cwd: string): (path: string) => boolean {
   if (process.platform === "win32") return () => true;
   const project = process.env.CLAUDE_PROJECT_DIR || cwd;
   const user = claudePaths().dir;
-  const common = gitCommonDir(cwd);
+  let common: string | null;
+  try { common = gitCommonDir(cwd, GIT_FAST_MS); } catch { return () => true; } // the rules of the main checkout are not known
   const dirs = new Set([project, ...(common ? [dirname(common)] : [])]);
   for (let d = resolve(cwd); ; d = dirname(d)) { dirs.add(d); if (d === dirname(d)) break; }
   const found = [

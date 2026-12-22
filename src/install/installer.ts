@@ -97,9 +97,10 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   // memory in the transcript audit had to ToolSearch for it first — pin it.
   mkdirSync(claudeDir, { recursive: true });
   registerMcpServer({ claudeJsonPath, entry: { type: "stdio", command: binPath, args: ["serve"], alwaysLoad: true } });
+  const section = readFileSync(join(assetDir, "claude-md-section.md"), "utf8").trim();
   upsertManagedBlock(
     join(claudeDir, "CLAUDE.md"),
-    readFileSync(join(assetDir, "claude-md-section.md"), "utf8").trim()
+    o.noHook ? withoutHooks(section) : section
   );
   installSkill(join(claudeDir, "skills"), assetDir);
   if (!o.noHook) {
@@ -114,6 +115,12 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   if (o.compactWindow !== undefined) setCompactWindow(join(claudeDir, "settings.json"), o.compactWindow);
   return { token, port, url };
 }
+
+/** Without the hooks nothing is automatic: "do not save them again" would lose what the user says. */
+export const withoutHooks = (section: string): string => [
+  ...section.split("\n\n").filter((p) => !/^\*\*[^*]*automatic/.test(p)),
+  "**Recall and save yourself.** Call `memory_recall` at the start of a task and before a decision. Save the decisions, rules and facts that the user tells you with `memory_write`.",
+].join("\n\n");
 
 export async function runUninstall(o: InstallOptions = {}): Promise<void> {
   const claudeDir = o.claudeDir ?? claudePaths().dir;

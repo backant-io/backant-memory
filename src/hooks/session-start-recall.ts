@@ -154,7 +154,7 @@ export async function buildDigestForCwd(
           db: server.db,
           embedder: server.embedder,
           caller: "session-start",
-          input: { cue, k: 4 },
+          input: { cue, k: 4, not_types: [...DIGEST_EXCLUDED_TYPES] },
         })),
       );
     } catch {

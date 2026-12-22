@@ -76,7 +76,7 @@ describe("http daemon", () => {
   });
 
   it("rejects /recall without a bearer token", async () => {
-    const r = await fetch(`${base}/recall?cwd=${encodeURIComponent(process.cwd())}&cue=x`);
+    const r = await fetch(`${base}/recall-prompt?cwd=${encodeURIComponent(process.cwd())}&cue=x`);
     expect(r.status).toBe(401);
   });
 
@@ -89,7 +89,7 @@ describe("http daemon", () => {
     const ctx = await buildMemoryContext({ workspaceCwd: gitless, embeddingModel: "test-model", forceLocal: true, kairosHome });
     await writeStm({ db: ctx.db, embedder: fakeEmbedder, input: { type: "observation", content: "use pnpm not npm here", sources: ["t"] } });
     await ctx.db.close();
-    const r = await fetch(`${base}/recall?cwd=${encodeURIComponent(gitless)}&cue=${encodeURIComponent("pnpm npm")}&k=3`, {
+    const r = await fetch(`${base}/recall-prompt?cwd=${encodeURIComponent(gitless)}&cue=${encodeURIComponent("pnpm npm")}&k=3`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
     expect(r.status).toBe(200);

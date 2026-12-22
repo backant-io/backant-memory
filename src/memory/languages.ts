@@ -14,6 +14,7 @@ export const OTHER = new Set((
 
 /** Words such as "die" and "pour" are in both languages, so the larger number decides. */
 export function isEnglish(text: string): boolean {
+  if (/(?:(?!\p{Script=Latin})\p{L}){2}/u.test(text)) return false; // Russian, Greek, Chinese. One letter is a symbol: "40 µs".
   const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
   return words.filter((w) => OTHER.has(w)).length <= words.filter((w) => ENGLISH.has(w)).length;
 }
