@@ -143,6 +143,8 @@ What this does not show: the tasks are short questions about code. In long work 
 
 Refuted: the earlier best (capture and the map wording, "-14% tokens", 1 run, private repos) is +14% [+4, +24] tokens on DEV with 3 repetitions. One run of 36 tasks has about 10% noise.
 
+German prompts (`eval/tasks/public-dev-de.jsonl`: the 36 DEV questions in German, same gold; 3 repetitions, 216 runs, Claude Code, sonnet, 2026-12-22): code -31% tokens [-39, -23], turns -48%, time -18% [-23, -14], cost -33%, correct 66/108 against 67/108. Before this build only 1 of the 36 German questions got code: a word that is in no source file counted as evidence against the code, and in a German prompt this is almost each word.
+
 Subagents (12 tasks, one repetition, the main agent must start one): tokens of the subagent -44% [-54, -34], all tokens -29% [-36, -21], time -43%, correct 6/12 against 3/12.
 
 | tried in this round | result |
