@@ -2,6 +2,7 @@ import { isBusyError, type MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import { embeddingToJson } from "../../memory/embedding-util.js";
 import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/cache.js";
+import { isHostileRow } from "../../memory/neutralize.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
 import { buildTraceResults, traceInsertStatement } from "../../memory/recall-trace.js";
@@ -184,7 +185,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   if (!deps.bypassCache) {
     const cached = await readCache(deps.db, key);
     if (cached && cached.memory_seq_at_recall === currentSeq) {
-      return (cached.result as RecallHit[]).slice(0, k);
+      // The entry can be older than the filter below.
+      return (cached.result as RecallHit[]).filter((h) => !isHostileRow(h)).slice(0, k);
     }
   }
 
@@ -237,7 +239,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
-    memoryRows = new Map(rows.map((r) => [r.id, r]));
+    // Dropped before the ranking, so a hostile row takes no place in the top k on any surface.
+    memoryRows = new Map(rows.filter((r) => !isHostileRow(r)).map((r) => [r.id, r]));
   }
 
   const nowMs = (deps.now ?? (() => new Date()))().getTime();

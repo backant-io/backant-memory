@@ -1,5 +1,6 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
+import { isHostileRow } from "../../memory/neutralize.js";
 import { recallWithEdges } from "./recall-with-edges.js";
 import type { RecallHit } from "./recall.js";
 
@@ -45,11 +46,11 @@ export async function attachEdgeContext(deps: AttachEdgeContextDeps): Promise<An
     const placeholders = ids.map((_, i) => `@id${i}`).join(",");
     const params: Record<string, string> = {};
     ids.forEach((id, i) => (params[`id${i}`] = id));
-    const rows = await deps.db.all<{ id: string; content: string }>(
-      `SELECT id, content FROM memory WHERE id IN (${placeholders})`,
+    const rows = await deps.db.all<{ id: string; content: string; sources: string }>(
+      `SELECT id, content, sources FROM memory WHERE id IN (${placeholders})`,
       params
     );
-    for (const r of rows) contentById.set(r.id, r.content);
+    for (const r of rows) if (!isHostileRow(r)) contentById.set(r.id, r.content);
   }
 
   return hits.map((h) => {

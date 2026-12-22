@@ -36,6 +36,13 @@ describe("buildRecallDigest", () => {
     expect(out.split("\n").length).toBeLessThan(40); // stays compact
   });
 
+  it("does not show a captured answer as durable knowledge", () => {
+    // WHY: the digest has no "unverified" label, and it tells the agent not to check its rows again.
+    const captured = hit({ id: "c", content: "A: captured guess", sources: ["src/a.ts", "capture:stop"] });
+    expect(buildRecallDigest("o/r", [captured])).toBe("");
+    expect(buildRecallDigest("o/r", [captured, hit({ id: "n", content: "a verified note" })])).not.toContain("captured guess");
+  });
+
   it("returns empty string when there are no hits", () => {
     expect(buildRecallDigest("o/r", [])).toBe("");
   });

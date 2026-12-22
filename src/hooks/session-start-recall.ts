@@ -62,7 +62,8 @@ const DIGEST_MAX_ROWS = 6;
 const DIGEST_MAX_CHARS = 300;
 
 export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
-  hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type));
+  // The digest calls its rows durable knowledge. A captured answer is not verified: per-prompt recall shows it, with a label.
+  hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type) && !h.sources?.includes("capture:stop"));
   if (hits.length === 0) return "";
   // Kept small on purpose: the digest is re-read on every turn of the session,
   // and per-prompt recall brings the rows a task needs (eval 2026-12-11: the

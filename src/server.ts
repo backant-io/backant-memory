@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { MemoryDb } from "./memory/libsql-db.js";
 
 import { openMemoryDb } from "./memory/libsql-db.js";
+import { checkStale } from "./memory/staleness.js";
 import { OllamaClient } from "./ollama/client.js";
 import { Embedder } from "./ollama/embeddings.js";
 
@@ -131,9 +132,12 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
       if (!input?.reason || !String(input.reason).trim()) throw new Error("ltm writes require a reason (why this is durable, verified knowledge)");
       return writeLtm({ db, embedder, input });
     },
-    recall: async (input: any) => recall({ db, embedder, caller: "agent", input }),
-    recallWithEdges: async (input: any) => recallWithEdges({ db, embedder, input }),
-    recallById: async (input: any) => recallById({ db, id: input.id }),
+    recall: async (input: any) => checkStale(workspaceCwd, await recall({ db, embedder, caller: "agent", input })),
+    recallWithEdges: async (input: any) => checkStale(workspaceCwd, await recallWithEdges({ db, embedder, input })),
+    recallById: async (input: any) => {
+      const one = await recallById({ db, id: input.id });
+      return one && checkStale(workspaceCwd, [one])[0]!;
+    },
     recallByEdge: async (input: any) => recallByEdge({ db, input }),
     patternCheck: async (input: any) => patternCheck({ db, input }),
     reviseLtm: async (input: any) => reviseLtm({ db, embedder, dream_source_id: null, ...input }),

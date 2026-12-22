@@ -7,6 +7,8 @@ import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { readStashedPrompt } from "./prompt-recall.js";
+import { isAgentOrder, neutralize } from "../memory/neutralize.js";
+import { anchors, type Citation } from "../memory/staleness.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 
@@ -24,16 +26,7 @@ const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
-const FILE_RE = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:-\d+)?)?/g;
-
-/**
- * Question and answer can quote untrusted text. Neutralize the characters that
- * markup and the recall line format use, and keep each part on one line, so a
- * stored row cannot imitate tags or another recall entry.
- */
-export function neutralize(s: string): string {
-  return s.replace(/</g, "‹").replace(/>/g, "›").replace(/\[/g, "⟦").replace(/\]/g, "⟧").replace(/\s+/g, " ").trim();
-}
+const FILE_RE = /(?:^|[\s`'"(\[⟦])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:[-–](\d+))?)?/g;
 
 /** File paths an answer cites, in order, deduplicated by path. */
 export function citedFiles(answer: string): string[] {
@@ -45,6 +38,11 @@ export function citedFiles(answer: string): string[] {
     if (out.length >= MAX_SOURCES) break;
   }
   return out;
+}
+
+/** Each place a text cites, with its lines when the text gives them. */
+export function citations(text: string): Citation[] {
+  return [...text.matchAll(FILE_RE)].map((m) => ({ path: m[1]!, ...(m[2] ? { start: Number(m[2]), end: Number(m[3] ?? m[2]) } : {}) }));
 }
 
 // ---- files the task read (PostToolUse on Read/Grep/Glob) ------------------------
@@ -82,6 +80,8 @@ export function takeReads(dir: string, sessionId: string): string[] {
 export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {
   const a = neutralize(answer);
   if (a.length < MIN_ANSWER_CHARS) return null;
+  // An answer that holds an order to an agent was in contact with hostile text: keep nothing of it.
+  if (isAgentOrder(`${prompt ?? ""}\n${answer}`)) return null;
   const cited = citedFiles(answer);
   if (cited.length === 0 && reads.length === 0) return null;
   // Cited files first (they hold the answer), then the other files the task read.
@@ -101,6 +101,7 @@ async function work(input: StopInput): Promise<void> {
   const row = buildCapture(readStashedPrompt(paths.dbDir, sid), input.last_assistant_message, takeReads(paths.dbDir, sid));
   if (!row) return;
   const cwd = input.cwd ?? process.cwd();
+  row.sources.push(...anchors(cwd, citations(row.content), row.sources));
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
   await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
