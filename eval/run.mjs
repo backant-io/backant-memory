@@ -84,11 +84,7 @@ function arm(spec) {
   // Modifiers after "+": w<N> = autoCompactWindow N (compact early, as a smaller window would).
   const [core, ...mods] = spec.split("+");
   const [name, variant] = core.split(":");
-  const settings = {};
-  for (const m of mods) {
-    if (/^w\d+$/.test(m)) settings.autoCompactWindow = Number(m.slice(1));
-    else throw new Error(`unknown arm modifier ${m}`);
-  }
+  const settings = armSettings(mods);
   const v = variant ? VARIANTS[variant] : null;
   if (variant && !v) throw new Error(`unknown variant ${variant}`);
   const dist = resolve(v?.dist ?? args.dist ?? join(ROOT, "dist"));
@@ -115,6 +111,17 @@ function arm(spec) {
   const a = arms[name];
   if (!a) throw new Error(`unknown arm ${name}; known: ${Object.keys(arms).join(", ")}`);
   return { ...a, settings, env: name === "none" ? {} : memEnv(port) };
+}
+
+function armSettings(mods) {
+  const settings = {};
+  for (const m of mods) {
+    if (!/^w\d+$/.test(m)) throw new Error(`unknown arm modifier ${m}`);
+    settings.autoCompactWindow = Number(m.slice(1));
+    // Claude Code 2.1.355 ignores a smaller window: the arm would be the same as no window.
+    if (settings.autoCompactWindow < 100000) throw new Error(`${m}: the smallest window is w100000`);
+  }
+  return settings;
 }
 
 function memEnv(port) {
@@ -366,6 +373,18 @@ async function cmdRun() {
   }));
 }
 
+// "auto" in a chain: its own empty store per arm, chain and rep, plus the two
+// compaction hooks. null for an arm that arm() knows.
+async function chainArm(spec, ...unit) {
+  const [core, ...mods] = spec.split("+");
+  if (core !== "auto") return null;
+  const a = { ...await systemArm("auto", join(resolve(args.stores), spec, ...unit)), settings: armSettings(mods) };
+  const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(resolve(args.dist ?? join(ROOT, "dist")), "hooks", f)}`, timeout: 20 }] });
+  a.hooks.PreCompact = [hook("session-summary.js")];
+  a.hooks.SessionStart = [{ matcher: "compact", ...hook("session-start-recall.js") }];
+  return a;
+}
+
 // ---- chain --------------------------------------------------------------------
 // Real sessions run many prompts in one growing context. A chain runs the tasks
 // of one repo as consecutive prompts of ONE session (--resume), so context grows
@@ -383,7 +402,7 @@ async function cmdChain() {
   const out = args.out;
   const done = new Set(readJsonl(out).filter((r) => r.ok && r.chain).map((r) => `${r.chain}|${r.arm}|${r.rep}|${r.step}`));
   const jobs = [];
-  for (const a of arms) wantHooks(a, arm(a));
+  for (const a of arms) wantHooks(a, await chainArm(a, "probe") ?? arm(a));
   for (const { unit: [id, ts], arm: a, rep } of interleavedJobs([...chains], arms, reps)) jobs.push([id, ts, a, rep]);
   let i = 0;
   await Promise.all(Array.from({ length: Number(args.concurrency ?? 3) }, async () => {
@@ -391,8 +410,9 @@ async function cmdChain() {
       const [id, ts, a, rep] = jobs[i++];
       if (ts.every((t, step) => done.has(`${id}|${a}|${rep}|${step}`))) continue;
       let resume = null;
+      const armObj = await chainArm(a, id, String(rep));
       for (let step = 0; step < ts.length; step++) {
-        const r = await runOne(ts[step], a, rep, { id, step, resume });
+        const r = await runOne(ts[step], a, rep, { id, step, resume }, armObj);
         appendFileSync(out, JSON.stringify(r) + "\n");
         process.stderr.write(`chain ${id} ${a} rep${rep} step${step} ${ts[step].id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns` : `FAILED ${r.memory_fault ?? `exit=${r.exit}`}`}\n`);
         if (!r.ok || !r.session_id) break;

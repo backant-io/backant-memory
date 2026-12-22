@@ -7,6 +7,7 @@ import { siblingIsHealthy } from "./daemon/supervisor.js";
 import { HOOKS } from "./install/installer.js";
 import { commandsOf } from "./install/hook-registration.js";
 import { SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
+import { contextLine, recentLoad } from "./context-load.js";
 
 /** One line for each hook: true when its event runs it exactly one time and the file exists. */
 export function hookChecks(hooks: unknown): Array<[string, boolean]> {
@@ -79,6 +80,10 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
       checks.push([`relaunch after SIGKILL (error: ${e})`, false]);
     }
   }
+
+  // Not a check of the install: it does not change the exit code.
+  const load = recentLoad(join(homedir(), ".claude/projects"));
+  if (load) console.log(contextLine(load, existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).autoCompactWindow : undefined));
 
   let ok = true;
   for (const [name, val] of checks) {

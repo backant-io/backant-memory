@@ -39,7 +39,7 @@ const MAX_CONTENT_CHARS = 900;
 const MAX_SOURCES = 3;
 const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
-const INJECTED_DIR = ".prompt-recall";
+export const INJECTED_DIR = ".prompt-recall";
 const INJECTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Rows injected at session start (or with no embedding) — never re-inject per prompt. */
 const SKIP_TYPES = new Set(["handoff_brief", "task_state", "session_summary"]);

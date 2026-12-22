@@ -8,6 +8,9 @@ import {
   sessionSummaryId,
   upsertSessionSummary,
   readLatestSessionSummary,
+  renderRefill,
+  stashRefill,
+  takeRefill,
 } from "../../src/hooks/session-summary.js";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
@@ -90,5 +93,39 @@ describe("upsertSessionSummary", () => {
     const latest = await readLatestSessionSummary(db, undefined, () => new Date("2026-08-18T12:00:00Z"));
     expect(latest?.content).toBe("second version");
     await db.close();
+  });
+});
+
+describe("refill after a compaction", () => {
+  const call = (id: string, name: string, input: object, isError = false) => [
+    line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } }),
+    line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: "x" }] } }),
+  ];
+
+  it("keeps the place in each file and only the commands that worked", () => {
+    const s = summarizeTranscript([
+      user("why is the cookie not signed?"),
+      ...call("1", "Read", { file_path: "/repo/src/a.ts" }),
+      ...call("2", "Read", { file_path: "/repo/src/b.ts", offset: 40, limit: 20 }),
+      ...call("3", "Read", { file_path: "/repo/src/a.ts", offset: 7 }),
+      ...call("4", "Bash", { command: "npm run tset" }, true),
+      ...call("5", "Bash", { command: "cd /repo && npm test -- a" }),
+      ...call("6", "Bash", { command: "cd /repo && grep -rn cookie src" }),
+      line({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued" } }),
+    ], { sessionId: "s", reason: "PreCompact" });
+    const out = renderRefill(s!, "/repo");
+    expect(out).toContain("Last request: why is the cookie not signed?");
+    expect(out).toContain("Files read (latest last): src/b.ts:40-59, src/a.ts:7");
+    expect(out).toContain("Commands that worked: `cd /repo && npm test -- a`");
+    expect(out).not.toMatch(/tset|grep|being continued/);
+    expect(out.length).toBeLessThan(1500);
+  });
+
+  it("gives the facts back one time, to the same session only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "refill-"));
+    stashRefill(dir, "s", { facts: "facts", warning: "w" });
+    expect(takeRefill(dir, "other").facts).toBe("");
+    expect(takeRefill(dir, "s")).toEqual({ facts: "facts", warning: "w" });
+    expect(takeRefill(dir, "s")).toEqual({ facts: "", warning: "" });
   });
 });

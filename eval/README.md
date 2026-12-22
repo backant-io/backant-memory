@@ -24,7 +24,7 @@ Does backant-memory make Claude Code use fewer tokens and less time, and does it
 | `digest` | SessionStart digest only | backant-memory |
 | `tools` | none (the agent must decide to recall) | backant-memory |
 
-`mem:v1` takes the build and daemon port of variant `v1` from `--variants`. `+w<N>` sets `autoCompactWindow` to N, so Claude Code compacts the session early.
+`mem:v1` takes the build and daemon port of variant `v1` from `--variants`. `+w<N>` sets `autoCompactWindow` to N, so Claude Code compacts the session early. The smallest value that has an effect is 100000 (compaction at about 55K to 67K tokens).
 
 ## Commands
 
@@ -32,7 +32,7 @@ Does backant-memory make Claude Code use fewer tokens and less time, and does it
 export BACKANT_MEMORY_HOME=/path/to/eval-home   # holds memory/ns-<owner>.db (a copy) and memory/.backant-memory-token
 export BACKANT_MEMORY_PORT=41515                # an eval daemon serves that home on this port
 node eval/run.mjs run    --tasks tasks.jsonl --arms none,mem --reps 2 --out r.jsonl
-node eval/run.mjs chain  --tasks tasks.jsonl --arms none,mem,mem+w60000 --out c.jsonl   # one session per repo, tasks as consecutive prompts
+node eval/run.mjs chain  --tasks tasks.jsonl --arms none,mem,mem+w100000 --out c.jsonl   # one session per repo, tasks as consecutive prompts
 node eval/run.mjs judge  --tasks tasks.jsonl --in r.jsonl
 node eval/run.mjs report --in r.jsonl --base none
 node eval/run.mjs curve  --in r.jsonl[,more.jsonl]    # passes: change per pass with 95% intervals, failed runs, noise

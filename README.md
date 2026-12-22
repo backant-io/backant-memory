@@ -121,9 +121,9 @@ The code that the prompt hook adds comes from source files that git tracks or wo
 
 | Command | What it does |
 |---|---|
-| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more) sets `autoCompactWindow` in `~/.claude/settings.json` |
+| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more, and at least two times the fixed part of your sessions, see `doctor`; 250000 is the best in money) sets `autoCompactWindow` in `~/.claude/settings.json` |
 | `backant-memory status` | launchd state and `/healthz` in one line |
-| `backant-memory doctor` | every install check, pass or fail per item; `--verify-restart` kills the daemon and proves launchd brings it back |
+| `backant-memory doctor` | every install check, pass or fail per item, and the fixed context of your newest sessions (first call, tools) against `autoCompactWindow`; `--verify-restart` kills the daemon and proves launchd brings it back |
 | `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns, tokens of the automatic recall and how many cited files were then opened |
 | `backant-memory print-config` | config snippets for other MCP clients |
 | `backant-memory serve` | the MCP server; `--stdio` (default) or `--http` |

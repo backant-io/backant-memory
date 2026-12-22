@@ -61,9 +61,11 @@ export function assertCompactWindow(tokens: number): void {
 /**
  * Set Claude Code's autoCompactWindow: the session compacts when its context
  * nears this many tokens, and memory (per-prompt recall, the digest after a
- * compaction) brings back what the compaction dropped. Replay of 30 days of real
- * sessions (2026-12-11): 250000 cut input tokens 63% and turn time 15% against
- * the 1M default. Other settings are kept.
+ * compaction) brings back what the compaction dropped. Replay of real sessions
+ * from 2026-12-17 to 2026-12-22 against 500000: 300000 cut the tokens by 20%,
+ * 250000 by 27% and the money by about 5%, 200000 by 34% with no change in money.
+ * 150000 cost more money (a compaction each 7 calls). So the advice is 250000.
+ * Other settings are kept.
  */
 export function setCompactWindow(settingsPath: string, tokens: number): void {
   assertCompactWindow(tokens);

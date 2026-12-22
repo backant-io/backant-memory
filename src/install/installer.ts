@@ -9,6 +9,7 @@ import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
 import { upsertManagedBlock, removeManagedBlock } from "./claude-md.js";
 import { registerHook, unregisterHook, type HookEvent, assertCompactWindow, setCompactWindow } from "./hook-registration.js";
 import { installSkill } from "./skill-install.js";
+import { assertWindowFits, recentLoad } from "../context-load.js";
 
 export interface InstallOptions {
   home?: string;
@@ -62,11 +63,14 @@ export const defaultCliPath = () => join(bundleDir, "cli.js");
 export const defaultBinPath = () => join(bundleDir, "../bin/backant-memory.js");
 
 export async function runInstall(o: InstallOptions = {}): Promise<InstallReport> {
-  // A wrong value must stop the install before it changes a file.
-  if (o.compactWindow !== undefined) assertCompactWindow(o.compactWindow);
   // Absolute: launchd starts the service in another folder.
   const home = resolve(o.home ?? resolvePaths().home);
   const claudeDir = o.claudeDir ?? join(homedir(), ".claude");
+  // A wrong value must stop the install before it changes a file.
+  if (o.compactWindow !== undefined) {
+    assertCompactWindow(o.compactWindow);
+    assertWindowFits(o.compactWindow, recentLoad(join(claudeDir, "projects")));
+  }
   const claudeJsonPath = o.claudeJsonPath ?? join(homedir(), ".claude.json");
   const assetDir = o.assetDir ?? defaultAssetDir();
   const port = o.port ?? 41414;

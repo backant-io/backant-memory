@@ -80,6 +80,21 @@ describe("runInstall", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
+  it("refuses a compact window smaller than two times the fixed part of the user's sessions", async () => {
+    // WHY: with 407 tools in the fixed part, one session compacted 169 times.
+    const root = mkdtempSync(join(tmpdir(), "inst-"));
+    mkdirSync(join(root, ".claude/projects/p"), { recursive: true });
+    writeFileSync(join(root, ".claude/projects/p/s.jsonl"), JSON.stringify({ type: "assistant", entrypoint: "cli", message: { id: "m", usage: { input_tokens: 120_000 } } }));
+    const exec = vi.fn(async () => ({ stdout: "", code: 0 }));
+    await expect(runInstall({
+      home: join(root, "h"), claudeDir: join(root, ".claude"), claudeJsonPath: join(root, ".claude.json"),
+      launchAgentsDir: join(root, "LaunchAgents"), logDir: join(root, "Logs"), assetDir: join(process.cwd(), "assets"),
+      exec, compactWindow: 200_000,
+    })).rejects.toThrow(/fixed part of about 120K tokens .* Use 250000, or switch/);
+    expect(exec).not.toHaveBeenCalled();
+    expect(readdirSync(join(root, ".claude"))).toEqual(["projects"]);
+  });
+
   const isolated = (root: string) => ({
     claudeDir: join(root, ".claude"), claudeJsonPath: join(root, ".claude.json"), launchAgentsDir: join(root, "LaunchAgents"),
     logDir: join(root, "Logs"), assetDir: join(process.cwd(), "assets"), exec: async () => ({ stdout: "", code: 0 }),

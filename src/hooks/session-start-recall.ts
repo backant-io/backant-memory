@@ -10,7 +10,7 @@ import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
-import { readLatestSessionSummary, buildLastSessionSection, readStdin } from "./session-summary.js";
+import { readLatestSessionSummary, buildLastSessionSection, readStdin, takeRefill, type Refill } from "./session-summary.js";
 import { warmUp } from "./prefetch.js";
 import { forgetInjected } from "./prompt-recall.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
@@ -176,14 +176,27 @@ export async function buildDigestForCwd(
 if (isHookEntry("session-start-recall")) {
   void (async () => {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
-    const deadline = setTimeout(() => process.exit(0), 5000);
+    let refill: Refill = { facts: "", warning: "" };
+    const finish = (digest = ""): never => {
+      const context = [refill.facts, digest].filter(Boolean).join("\n\n");
+      // Claude Code shows systemMessage to the user and does not send it to the model.
+      if (refill.warning) process.stdout.write(JSON.stringify({ systemMessage: refill.warning, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }));
+      else if (context) process.stdout.write(context);
+      process.exit(0);
+    };
+    const deadline = setTimeout(() => finish(), 5000);
     deadline.unref();
     // A compaction removes what the recall gave before: let it show again.
     try {
       // A caller that never closes stdin must not hold the digest back.
       const raw = process.stdin.isTTY ? "" : await Promise.race([readStdin(), new Promise<string>((r) => setTimeout(() => r(""), 300))]);
       const input = JSON.parse(raw || "{}") as { source?: string; session_id?: string };
-      if (input.source === "compact" && input.session_id) forgetInjected(resolvePaths().dbDir, input.session_id);
+      if (input.source === "compact" && input.session_id) {
+        const { dbDir } = resolvePaths();
+        forgetInjected(dbDir, input.session_id);
+        // Also for headless sessions: the facts of this session that PreCompact kept.
+        refill = takeRefill(dbDir, input.session_id);
+      }
     } catch { /* no hook input */ }
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
     warmUp(cwd);
@@ -197,8 +210,7 @@ if (isHookEntry("session-start-recall")) {
       const paths = resolvePaths();
       const token = readFileSync(paths.tokenPath, "utf8").trim();
       const { digest } = await daemonGet<{ digest?: string }>(paths.port, `/digest?cwd=${encodeURIComponent(cwd)}${briefOnly ? "&brief=1" : ""}`, token, 800);
-      if (digest) process.stdout.write(digest);
-      process.exit(0);
+      finish(digest);
     } catch {
       /* token unreadable, daemon down or not OK (e.g. 401/500) -> cold path */
     }
@@ -216,10 +228,10 @@ if (isHookEntry("session-start-recall")) {
       const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
       const embedder = new Embedder({ client, model: paths.embeddingModel });
       const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder }, briefOnly);
-      if (digest) process.stdout.write(digest);
+      finish(digest);
     } catch {
       /* never block session start */
     }
-    process.exit(0);
+    finish();
   })();
 }

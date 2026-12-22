@@ -23,7 +23,10 @@ Changes:
 - The recall ranking gives the cosine the larger weight (0.6) and leaves function words out of the keyword query.
 - `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
 - Recall on each prompt shows up to 900 characters and 3 cited files per hit.
-- `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings.
+- `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings. It refuses a window smaller than two times the fixed part of your newest sessions.
+- `doctor` shows the fixed part (first call, number and tokens of the tools) and warns when it is more than half of the window.
+- When the tools fill the context and a session compacts again after less than 20 calls, one message tells you. The model does not see it.
+- Before a compaction the summary is asked to keep your standing instructions, open tasks, decisions and ids. After it, the session gets back the last request, the files changed and read, and the commands that worked.
 - The daemon no longer stops after its first `/digest` request.
 - The digest is no longer empty when the active `task_state` has no `touched` list.
 - The global store of the HTTP daemon is in `BACKANT_MEMORY_HOME`.

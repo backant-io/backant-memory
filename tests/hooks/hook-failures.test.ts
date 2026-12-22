@@ -297,6 +297,23 @@ describe("code for the prompt, through the built hooks", () => {
     expect((await run("prompt-recall", promptInput(PROMPT))).out).toContain("sendColdEmail");
   }, 30_000);
 
+  it("tells the user, not the model, that a full tool list makes the session compact again and again", async () => {
+    const call = (id: string, tokens: number) => JSON.stringify({ type: "assistant", message: { id, usage: { input_tokens: tokens }, content: [] } });
+    const file = join(root, "loop.jsonl");
+    writeFileSync(file, [
+      JSON.stringify({ type: "attachment", attachment: { type: "prompt_snapshot", tools: Array.from({ length: 400 }, (_, i) => ({ name: `t${i}`, description: "d".repeat(850) })) } }),
+      call("a", 110_000), JSON.stringify({ type: "system", subtype: "compact_boundary" }), call("b", 112_000), call("c", 115_000),
+    ].join("\n"));
+    const pre = { hook_event_name: "PreCompact", session_id: "s1", cwd: root, transcript_path: file };
+    await run("session-summary", JSON.stringify({ ...pre, trigger: "auto" }));
+    const r = JSON.parse((await run("session-start-recall", JSON.stringify({ source: "compact", session_id: "s1" }))).out);
+    expect(r.systemMessage).toMatch(/compacts again after 2 calls, because 400 tools \(about 1\d\dK tokens\)/);
+    expect(r.hookSpecificOutput.additionalContext).not.toContain("compacts again");
+    // The user asked for this compaction: no loop.
+    await run("session-summary", JSON.stringify({ ...pre, trigger: "manual" }));
+    expect((await run("session-start-recall", JSON.stringify({ source: "compact", session_id: "s1" }))).out).not.toContain("compacts again");
+  }, 30_000);
+
   it("goes to a subagent behind its own prompt, and no field of the call is lost", async () => {
     const call = { description: "find it", subagent_type: "general-purpose", model: "opus", prompt: PROMPT };
     const r = await run("prompt-recall", JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s1", cwd: root, tool_name: "Agent", tool_input: call }));
