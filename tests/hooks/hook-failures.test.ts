@@ -396,12 +396,13 @@ describe("code for the prompt, through the built hooks", () => {
 
   it("asks the embedding model if the prompt is about the code, and leaves a model alone that is too slow two times", { timeout: 30_000, retry: 2 }, async () => {
     // WHY: with no GPU each prompt would wait for a model that never answers in time.
-    let asked = 0;
+    let asked = 0, all = 0;
     let slow = false;
     const port = await listen(createHttpServer((q, res) => {
       let body = "";
       q.on("data", (c) => (body += c)).on("end", () => {
         const isQuestion = (JSON.parse(body) as { input: string }).input.includes("find the source code");
+        all++;
         if (isQuestion) asked++;
         // The prompt is near to nothing: the words alone would show the code.
         if (!isQuestion || !slow) res.end(JSON.stringify({ embeddings: [isQuestion ? VEC.map((x) => -x) : VEC] }));
@@ -410,8 +411,11 @@ describe("code for the prompt, through the built hooks", () => {
     const shown = async (session: string) => (await run("prompt-recall", promptInput(PROMPT, session), { ollama: port })).out.includes("sendColdEmail");
     expect(await shown("a")).toBe(false);
     slow = true;
-    for (const s of ["b", "c", "d"]) expect(await shown(s), s).toBe(true);
+    for (const s of ["b", "c"]) expect(await shown(s), s).toBe(true);
+    const before = all;
+    expect(await shown("d")).toBe(true);
     expect(asked).toBe(3);
+    expect(all).toBe(before); // the search in the memory leaves it alone too
   });
 
   it("is not repeated in a session, and comes again after a compaction removed it", async () => {

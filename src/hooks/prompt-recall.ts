@@ -50,7 +50,7 @@ const WARM_BUDGET_MS = 900;
 const HARD_DEADLINE_MS = 2500;
 const WORKER_DEADLINE_MS = 90_000;
 /** A model that is too slow two times (no GPU) is not asked for an hour: it would only delay each prompt. */
-const MODEL_PAUSE_MS = 60 * 60 * 1000;
+const MODEL_PAUSE_MS = 10 * 60 * 1000;
 export const INJECTED_DIR = ".prompt-recall";
 const INJECTED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Rows injected at session start (or with no embedding) — never re-inject per prompt. */
@@ -328,7 +328,8 @@ if (isHookEntry("prompt-recall")) {
       const repoSearch = pauseIfSlow(paths.dbDir, cwd);
       const model = pauseIfSlow(paths.dbDir, paths.ollamaUrl, MODEL_PAUSE_MS);
       // The time is sufficient for a warm model. After that there is still time for the search with the words.
-      const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 }), model: paths.embeddingModel });
+      const asked = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 }), model: paths.embeddingModel });
+      const embedder = { embed: (text: string) => (model.skip ? Promise.reject(new Error("the model was too slow two times")) : asked.embed(text)) } as Embedder;
       const located = isOff(process.env.BACKANT_MEMORY_CODE) || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then(async (p) => {
         places = p;
         repoSearch.record(!!p.slow);

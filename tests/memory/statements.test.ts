@@ -106,6 +106,9 @@ describe("answersOf", () => {
   it("a long question does not push out the answer", () => {
     const [text] = answersOf({ answers: { [`${"The agent explains a lot here. ".repeat(60)}Which region?`]: "Frankfurt, because the customer is in Germany" } });
     expect(text).toContain("Answer: Frankfurt, because the customer is in Germany");
+    const [long] = answersOf({ answers: { "How do we deploy?": `${"It was different in the last year and there were some changes. ".repeat(20)}We only deploy on Thursdays.` } });
+    expect(long).toMatch(/Answer: We only deploy on Thursdays\. It was/);
+    expect(long!.length).toBeLessThanOrEqual(900);
   });
 
   it("hides a password that the question asks for, and keeps the option that the user chose", () => {
@@ -113,9 +116,10 @@ describe("answersOf", () => {
     for (const a of ["S3cret!Pass99", "hunter22", "use S3cret!Pass99 for all of them"]) expect(ask("What is the password for the staging database?", a), a).toContain("[redacted]");
     expect(ask("Which hash do we use for the password?", "argon2id", ["argon2id", "bcrypt"])).toContain("Answer: argon2id");
     expect(ask("Where do we keep the password?", "in the vault of the team")).toContain("in the vault of the team");
-    const question = "Which password do we use for staging?";
-    const noted = answersOf({ questions: [{ question, options: [{ label: "The old one" }] }], answers: { [question]: "The old one" }, annotations: { [question]: { notes: "hunter22" } } });
-    expect(noted).toEqual([`Question of the agent: ${question} Answer: The old one ([redacted])`]);
+    for (const [question, label] of [["Which password do we use for staging?", "The old one"], ["How do we log the script in?", "With a password"]] as const) {
+      const noted = answersOf({ questions: [{ question, options: [{ label }] }], answers: { [question]: label }, annotations: { [question]: { notes: "hunter22" } } });
+      expect(noted).toEqual([`Question of the agent: ${question} Answer: ${label} ([redacted])`]);
+    }
   });
 
   it("gives nothing for a call without an answer", () => {

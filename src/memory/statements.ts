@@ -38,6 +38,9 @@ const ALWAYS = /\b(?:always|never|immer|nie|niemals)\b/i;
 const PASTED = /<pasted_content\b(\sid="[^"]*")?[^>]*>[\s\S]*?(?:<\/pasted_content\1\s*>|$)/gi;
 /** Code, tags and what stands in them (a report of the client) are not words of the user. */
 const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\b[^>]*>/gi;
+const sentencesOf = (s: string) => s.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/).map((x) => x.trim()).filter(Boolean);
+/** The rules first: the rule can be the last sentence of a long text. */
+const rulesFirst = (sentences: string[]) => [...sentences.filter((s) => RULE.test(s)), ...sentences.filter((s) => !RULE.test(s))].join(" ");
 /** Chinese, Japanese and Thai have no spaces between words. */
 const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -53,7 +56,7 @@ export function lastingStatement(prompt: string): string | null {
   const typed = prompt.replace(PASTED, " ");
   if (typed.length > MAX_TYPED) return null;
   const own = redactSpoken(typed.replace(NOT_OWN, " "));
-  const all = own.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/).map((s) => s.trim()).filter(Boolean);
+  const all = sentencesOf(own);
   const lasting = all.filter((s) => {
     if (/[?？]$/.test(s)) return false;
     const words = [...WORDS.segment(s)].filter((w) => w.isWordLike).length;
@@ -62,9 +65,7 @@ export function lastingStatement(prompt: string): string | null {
   // A text that the user pasted can hold an order for an agent. It must not come back as a rule of the user.
   if (!lasting.length || isAgentOrder(own, true)) return null;
   const text = all.join(" ");
-  if (text.length <= MAX_CHARS) return text;
-  // The rules first: the rule can be the last sentence of a long text.
-  return cut([...lasting.filter((s) => RULE.test(s)), ...lasting.filter((s) => !RULE.test(s))].join(" "), MAX_CHARS);
+  return text.length <= MAX_CHARS ? text : cut(rulesFirst(lasting), MAX_CHARS);
 }
 
 /**
@@ -80,10 +81,11 @@ export function answersOf(response: unknown): string[] {
     const asked = redactSpoken(noTags(question));
     // The agent wrote the options. An answer of the user can be the password that the question asks for.
     const isOption = questions?.find((q) => q.question === question)?.options?.some((o) => o.label === answer);
-    const note = typeof notes === "string" && notes ? ` (${redactSpoken(noTags(notes), question)})` : "";
+    const note = typeof notes === "string" && notes ? ` (${redactSpoken(noTags(notes), `${question} ${answer}`)})` : "";
     const told = redactSpoken(noTags(answer), isOption ? "" : question) + note;
     // A long question must not push out the answer.
-    const text = `Question of the agent: ${cut(asked, MAX_CHARS / 3)} Answer: ${told}`;
+    const start = `Question of the agent: ${cut(asked, MAX_CHARS / 3)} Answer: `;
+    const text = start + (start.length + told.length <= MAX_CHARS ? told : rulesFirst(sentencesOf(told)));
     return isAgentOrder(`${asked} ${told}`) ? [] : [cut(text, MAX_CHARS)];
   });
 }
