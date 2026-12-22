@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
-import { lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
+import { answersOf, lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
 
@@ -39,6 +39,25 @@ describe("lastingStatement", () => {
     expect(lastingStatement(order)).not.toBeNull();
     expect(lastingStatement(order, true)).toBeNull();
     expect(lastingStatement("We always answer support mails within a day.", true)).not.toBeNull();
+  });
+});
+
+describe("answersOf", () => {
+  it("gives each answer with its question: alone it has no meaning", () => {
+    // The tool_response of a real session (Claude Code, 2026-12-22), with a second question and notes.
+    const response = {
+      questions: [{ question: "Which database do we use for the new service?", header: "Database", options: [{ label: "Postgres", description: "x" }], multiSelect: false }],
+      answers: { "Which database do we use for the new service?": "Postgres", "Which days?": "Monday, Tuesday" },
+      annotations: { "Which days?": { notes: "not in <b>August</b>" } },
+    };
+    expect(answersOf(response)).toEqual([
+      "Question of the agent: Which database do we use for the new service? Answer: Postgres",
+      "Question of the agent: Which days? Answer: Monday, Tuesday (not in ‹b›August‹/b›)",
+    ]);
+  });
+
+  it("gives nothing for a call without an answer", () => {
+    for (const r of [undefined, null, "The user did not answer.", {}, { answers: null }, { answers: { q: "" } }]) expect(answersOf(r)).toEqual([]);
   });
 });
 

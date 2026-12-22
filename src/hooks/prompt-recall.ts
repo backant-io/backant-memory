@@ -11,7 +11,7 @@ import { redact } from "../memory/redact.js";
 import type { RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
-import { lastingStatement, recallForPrompt, saveStatement } from "../memory/statements.js";
+import { answersOf, lastingStatement, recallForPrompt, saveStatement } from "../memory/statements.js";
 import { compare, findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, pauseIfSlow, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
@@ -30,7 +30,8 @@ import { OllamaClient } from "../ollama/client.js";
  * `backant-memory install`).
  *
  * What the user tells in a prompt (a decision, a rule, a fact) is saved by a detached worker
- * after the recall: see ../memory/statements.ts.
+ * after the recall: see ../memory/statements.ts. As a PostToolUse hook on AskUserQuestion this
+ * file only saves the answers of the user.
  *
  * The same file also runs as a PreToolUse hook on the Agent tool. A subagent gets
  * no UserPromptSubmit event, so its recall is added to the prompt of the call.
@@ -225,6 +226,7 @@ interface HookInput {
   hook_event_name?: string;
   permission_mode?: string;
   tool_input?: Record<string, unknown>;
+  tool_response?: unknown;
 }
 
 /**
@@ -252,14 +254,16 @@ function readStdin(): Promise<string> {
   });
 }
 
-interface Said { cwd: string; sessionId: string; text: string }
+interface Said { cwd: string; sessionId: string; texts: string[]; event: string }
 
-async function saveSaid({ cwd, sessionId, text }: Said): Promise<void> {
+async function saveSaid({ cwd, sessionId, texts, event }: Said): Promise<void> {
   const paths = resolvePaths();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
-  const { id } = await saveStatement(ctx.db, new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel }), text);
+  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
+  const rows = [];
+  for (const text of texts) rows.push(await saveStatement(ctx.db, embedder, text, undefined, `hook:${event}`));
   // This session has the words in its context, until a compaction.
-  rememberInjected(paths.dbDir, sessionId, [{ id }]);
+  rememberInjected(paths.dbDir, sessionId, rows);
   await ctx.db.close();
 }
 
@@ -284,6 +288,13 @@ if (isHookEntry("prompt-recall")) {
     deadline.unref();
     try {
       const input = JSON.parse((await readStdin()) || "{}") as HookInput;
+      const saves = process.env.BACKANT_MEMORY_SAID !== "off";
+      if (input.hook_event_name === "PostToolUse") {
+        const texts = saves ? answersOf(input.tool_response).map(redact) : [];
+        if (texts.length) said = { cwd: input.cwd ?? process.cwd(), sessionId: input.session_id ?? "unknown", texts, event: "AskUserQuestion" };
+        save();
+        process.exit(0);
+      }
       const isAgent = input.hook_event_name === "PreToolUse";
       const call = isAgent ? agentCall(input) : null;
       const prompt = (isAgent ? call?.prompt : input.prompt) ?? "";
@@ -295,8 +306,8 @@ if (isHookEntry("prompt-recall")) {
       if (!shouldRecallPrompt(prompt)) process.exit(0);
       const cwd = input.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
       const now = new Date();
-      const text = isAgent || process.env.BACKANT_MEMORY_SAID === "off" ? null : lastingStatement(redact(prompt), isHeadless());
-      if (text) said = { cwd, sessionId, text };
+      const text = isAgent || !saves ? null : lastingStatement(redact(prompt), isHeadless());
+      if (text) said = { cwd, sessionId, texts: [text], event: "UserPromptSubmit" };
       // A subagent starts with an empty context: what the main session saw is new to it.
       const seen = call ? new Set<string>() : readInjected(paths.dbDir, sessionId);
 

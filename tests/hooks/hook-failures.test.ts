@@ -307,6 +307,13 @@ describe("what the user tells", () => {
     expect(later).toContain("Thursday 14:00");
   });
 
+  it("an answer to a question of the agent is saved with its question", { timeout: 30_000, retry: 2 }, async () => {
+    const answered = { hook_event_name: "PostToolUse", session_id: "a", cwd: root, tool_name: "AskUserQuestion", tool_response: { answers: { "Which database do we use for the new service?": "Postgres", "Which region?": "Frankfurt" } } };
+    const r = await run("prompt-recall", JSON.stringify(answered), { ollama: await ollama() });
+    expect(r).toMatchObject({ code: 0, out: "" });
+    expect((await saved(2)).map((x) => x.content)).toEqual(["Question of the agent: Which database do we use for the new service? Answer: Postgres", "Question of the agent: Which region? Answer: Frankfurt"]);
+  });
+
   it("is one row when the user says it again, and a secret in it is not stored", { timeout: 30_000, retry: 2 }, async () => {
     const ports = { ollama: await ollama() };
     const told = `${TOLD} The key is ghp_${"a1B2".repeat(9)}.`;

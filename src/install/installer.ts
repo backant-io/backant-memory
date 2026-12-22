@@ -48,6 +48,7 @@ export const HOOKS: { event: HookEvent; file: string; what: string; timeout?: nu
   { event: "UserPromptSubmit", file: "prompt-recall", what: "auto-recall" },
   // A subagent gets no UserPromptSubmit: add the recall to its prompt. "Task" is the old tool name.
   { event: "PreToolUse", file: "prompt-recall", what: "subagent recall", matcher: "Agent|Task" },
+  { event: "PostToolUse", file: "prompt-recall", what: "answers to questions of the agent", matcher: "AskUserQuestion" },
   // Close the write side: a deterministic session summary at compaction and exit.
   { event: "PreCompact", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },
   { event: "SessionEnd", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },

@@ -1,6 +1,6 @@
 import { readJson, writeJson } from "./files.js";
 
-export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PreCompact" | "SessionEnd";
+export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PreCompact" | "SessionEnd";
 
 export interface RegisterHookOptions {
   /** Claude Code hook event to register under. Default: SessionStart. */
@@ -8,7 +8,7 @@ export interface RegisterHookOptions {
   /** Per-hook timeout in seconds. SessionEnd's default budget is 1.5s total, so
    *  hooks that do real work must declare one (Claude Code caps at 60). */
   timeout?: number;
-  /** Tool names the hook runs for (PreToolUse). */
+  /** Tool names the hook runs for (PreToolUse, PostToolUse). */
   matcher?: string;
 }
 

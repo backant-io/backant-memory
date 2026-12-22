@@ -4,6 +4,7 @@ import type { Embedder } from "../ollama/embeddings.js";
 import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import type { MemoryDb } from "./libsql-db.js";
+import { noTags } from "./neutralize.js";
 
 const MAX_CHARS = 1200;
 /** A longer prompt in a session with no person comes from a program. */
@@ -49,6 +50,19 @@ export function lastingStatement(prompt: string, headless = false): string | nul
 }
 
 /**
+ * The answers of the user to questions of the agent (AskUserQuestion). Each is a decision, and its
+ * question tells about what. In two months one developer gave 429 of them.
+ */
+export function answersOf(response: unknown): string[] {
+  const { answers, annotations } = (response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, { notes?: unknown }> };
+  return Object.entries(answers ?? {}).flatMap(([question, answer]) => {
+    if (typeof answer !== "string" || !answer.trim()) return [];
+    const notes = annotations?.[question]?.notes;
+    return [cut(noTags(`Question of the agent: ${question} Answer: ${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`), MAX_CHARS)];
+  });
+}
+
+/**
  * What a prompt gets: the rows of the agent, and words of the user in places of their own.
  * Words of the user look like a prompt, so in one list they would push out what the agent verified.
  */
@@ -64,9 +78,9 @@ export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
 }
 
 /** A sentence that the user says in each session is one row, with the time of the last one. */
-export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date()): Promise<{ id: string }> {
+export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit"): Promise<{ id: string }> {
   const same = await db.get<{ id: string }>("SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ? AND valid_to IS NULL", [db.repo, text]);
-  if (!same) return writeStm({ db, embedder, input: { type: "user_said", content: text, sources: ["hook:UserPromptSubmit"] }, now });
+  if (!same) return writeStm({ db, embedder, input: { type: "user_said", content: text, sources: [source] }, now });
   await db.run("UPDATE memory SET created = ?, last_reinforced = ? WHERE id = ?", [now().toISOString(), now().toISOString(), same.id]);
   return same;
 }
