@@ -178,6 +178,15 @@ Correct answers: `none` 17/36, 11/36, 16/36. `code` 14/36, 12/36, 22/36. `auto` 
 
 Does the Claude result hold for this model? The token saving of `code` against `none` holds: -35%, and the interval stays below zero. Turns fall from 5.4 to 3.7. Correct answers do not fall. The time saving does not hold: `code` and `auto` took longer than `none`. Saved answers do not beat `code` on tokens. In pass 3, `auto` used more tokens than `code`.
 
+Agents started after this table, from `hillclimb/main` at `214a18a`:
+
+| track | agent |
+|---|---|
+| memory-adds | `bc-c91c309d-02ac-5aa8-bd3e-bb1d13e5a4ff` |
+| facts-not-in-code | `bc-30be1690-63f8-5b1b-8568-48e146be95f6` |
+| selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e` |
+| competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78` |
+
 ## Code-change tasks (Claude Code runner, 2026-12-22)
 
 `eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
