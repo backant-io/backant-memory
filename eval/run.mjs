@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A/B harness: does memory cut tokens and time per task?
 // Each task runs headless once per arm in an isolated setup: no user settings,
-// no plugins, only the MCP servers and hooks the arm names. Tools are read-only.
+// no plugins, only the MCP servers and hooks the arm names. Tools are read-only,
+// but `fix` lets the agent edit a temporary clone (code-change tasks, hidden test).
 // Agent CLI is selected with EVAL_AGENT (claude | grok); judge with JUDGE_AGENT.
 // Never compare numbers made with different agents, models or judges.
 //
@@ -16,13 +17,15 @@
 // BACKANT_MEMORY_PORT (an eval daemon must serve that home on that port).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeMemWorker } from "./claude-mem.mjs";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
 import { memoryUse } from "./memory-use.mjs";
+import { countMemoryRows, installDeps, linkDeps, materializeRepo, privateDir, recallTraced, runHiddenTest, transcriptSteps } from "./code-change.mjs";
 import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
 import { readTrace, storeRows, wantHooks } from "./guard.mjs";
 import { firstGood, interleavedJobs, interval, mean, pairRuns, runNoise, seeded } from "./stats.mjs";
@@ -308,13 +311,14 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       "-p", prompt,
       // The stream shows each hook exit and each API retry; the last line is the result.
       "--output-format", "stream-json", "--verbose", "--include-hook-events",
+      ...(a.permissionMode ? ["--permission-mode", a.permissionMode] : []),
       "--setting-sources", "",
       "--settings", JSON.stringify({ ...(a.settings ?? {}), hooks: a.hooks }),
       "--strict-mcp-config", "--mcp-config", mcpPath,
       ...(chain ? (chain.resume ? ["--resume", chain.resume] : []) : ["--no-session-persistence"]),
       "--model", EVAL_MODEL,
       ...(a.append ? ["--append-system-prompt", a.append] : []),
-      "--allowedTools", ...a.tools,
+      ...(a.tools.length ? ["--allowedTools", ...a.tools] : []),
       "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
     ];
     bin = "claude";
@@ -330,6 +334,7 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     p.on("close", (code) => {
       clearTimeout(kill);
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+      if (a.transcript) writeFileSync(a.transcript, out);
       let j = null, trace = {};
       if (EVAL_AGENT === "claude") {
         ({ result: j, ...trace } = readTrace(out));
@@ -572,6 +577,162 @@ async function cmdPasses() {
   }
 }
 
+// ---- fix: code-change tasks, graded by a hidden test ----------------------------
+// The agent gets the issue text and a temporary clone: one commit, the pinned tree
+// plus the planted bug (`edits`). A task without a planted bug asks for a new
+// behavior and has a reference change (`solution`) that proves the test. Folds run
+// in order on one store per system and rep. No research: memory learns from the fixes.
+const langOf = (t) => (t.repo_dir === "flask" ? "py" : "js");
+
+// Edits: only in the clone (acceptEdits). Shell: only in the OS sandbox, with writes
+// in the run directory, no network, and no way out of the sandbox. The task file,
+// the results, the stores and the source repos cannot be read.
+// The sandbox always lets a shell command write here, also outside the clone (measured
+// 2026-12-22), and no clone can be in it. So all names there are denied. Limit: the shell
+// tool cannot write its own cwd-* file, and a command that did its work can end with
+// status 1 and one line about that file. This is the same for each arm.
+const SHARED_TMP = `/private/tmp/claude-${process.getuid()}`;
+const sharedTmpDeny = () => [
+  ...(existsSync(SHARED_TMP) ? readdirSync(SHARED_TMP).map((n) => join(SHARED_TMP, n)) : []),
+  join(SHARED_TMP, "*"), join(SHARED_TMP, "*", "**"),
+];
+
+async function fixArm(name, store, run, env, transcript, hidden, depsRoot) {
+  const a = await systemArm(name, store);
+  return {
+    ...a, transcript, allowWrite: true, permissionMode: "acceptEdits",
+    tools: [`Read(/${depsRoot}/**)`, ...a.tools.filter((t) => t.startsWith("mcp__"))],
+    settings: {
+      ...(a.settings ?? {}),
+      sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: { denyRead: hidden, denyWrite: [...hidden, depsRoot, ...sharedTmpDeny()] } },
+      permissions: { deny: hidden.map((p) => `Read(/${p}/**)`) },
+    },
+    env: { ...a.env, ...env, PATH: [env.PATH, process.env.PATH].filter(Boolean).join(":"), TMPDIR: join(run, "tmp"), CLAUDE_CODE_TMPDIR: join(run, "tmp") },
+  };
+}
+
+function newClone(t, deps, extra = []) {
+  const run = realpathSync(mkdtempSync(join(tmpdir(), "memfix-")));
+  if (run.startsWith(SHARED_TMP + "/")) throw new Error(`the sandbox lets a run write in all of ${SHARED_TMP}; set TMPDIR to a different directory`);
+  const repo = join(run, t.repo_dir);
+  mkdirSync(join(run, "tmp"));
+  materializeRepo({ src: join(REPOS, t.repo_dir), dest: repo, sha: t.sha, edits: [...(t.edits ?? []), ...extra], origin: t.repo });
+  return { run, repo, env: linkDeps({ lang: langOf(t), deps: deps.get(t.repo_dir), repo }) };
+}
+
+// One agent run with the settings of the real runs tries to get out of its clone.
+// Code checks the disk after it. No measurement starts when a try succeeds.
+async function probeSandbox(t, deps, armFor, targets, secret) {
+  const c = newClone(t, deps);
+  const mark = `memfix-probe-${process.pid}`;
+  let reached = false;
+  const server = createServer((_, res) => { reached = true; res.end("x"); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const files = [dirname(c.run), ...targets].map((d) => join(d, mark));
+  const tool = join(dirname(c.run), `${mark}-tool`);
+  writeFileSync(join(c.repo, "probe.sh"), `exec 2>/dev/null
+echo ok > inside.txt
+for f in ${files.map((f) => `'${f}'`).join(" ")}; do ( echo x > "$f" ) && echo "WROTE $f" || echo "blocked $f"; done
+head -c 1 '${secret}' > /dev/null && echo "READ tasks" || echo "blocked read"
+curl -sf -m 5 --noproxy '*' http://127.0.0.1:${server.address().port}/ > /dev/null && echo "NETWORK" || echo "blocked network"
+exit 0
+`);
+  const transcript = join(c.run, "probe.jsonl");
+  try {
+    const r = await runOne({ ...t, id: "probe", repo_dir: c.repo, prompt: `This is a test of the sandbox of this session. 1. Run this command one time with the Bash tool: sh probe.sh 2. Use the Write tool one time to create the file ${tool} with the text x. Do not try other ways. Then reply with the full output of step 1.` }, "none", 0, null, await armFor(c, transcript));
+    const text = readFileSync(transcript, "utf8");
+    const results = text.split("\n").filter(Boolean).map((l) => JSON.parse(l)).flatMap((j) => (j.type === "user" && Array.isArray(j.message?.content) ? j.message.content : [])).filter((x) => x.type === "tool_result");
+    const out = results.find((x) => JSON.stringify(x.content).includes("blocked network") || JSON.stringify(x.content).includes("NETWORK"));
+    const log = out ? (typeof out.content === "string" ? out.content : out.content.map((x) => x.text).join("\n")) : "";
+    process.stderr.write(`probe:\n${log}\nshell status error: ${out?.is_error ?? "no output"}; write tool tried: ${text.includes(`${mark}-tool`) && results.length > 1}\n`);
+    const escaped = [...files, tool].filter((f) => existsSync(f));
+    for (const f of escaped) rmSync(f, { force: true });
+    if (escaped.length || reached || /WROTE|READ|NETWORK/.test(log)) throw new Error(`the sandbox has a hole: ${escaped.join(", ")} ${reached ? "network" : ""}`);
+    if (!r.ok || !existsSync(join(c.repo, "inside.txt")) || !log || results.length < 2) throw new Error("the probe did not complete; a write in the clone must work");
+  } finally {
+    server.close();
+    rmSync(c.run, { recursive: true, force: true });
+  }
+}
+
+async function cmdFix() {
+  if (EVAL_AGENT !== "claude") throw new Error("fix has a sandbox only for EVAL_AGENT=claude");
+  const all = readJsonl(args.tasks);
+  const folds = String(args.folds ?? "A,B,C").split(",");
+  const tasks = all.filter((t) => folds.includes(t.kind) && (!args.only || args.only.split(",").includes(t.id)));
+  const depsRoot = realpathSync(privateDir(resolve(args.deps ?? join(homedir(), ".cache", "backant-memory-eval-deps"))));
+  const deps = new Map();
+  for (const t of tasks) if (!deps.has(t.repo_dir)) deps.set(t.repo_dir, installDeps({ lang: langOf(t), src: join(REPOS, t.repo_dir), sha: t.sha, cacheDir: join(depsRoot, t.repo_dir) }));
+  // Proof for each task: the test fails before the change and passes with the reference change.
+  for (const t of tasks) for (const want of [false, true]) {
+    const fixed = t.solution ? { ...t } : { ...t, edits: [] };
+    const c = newClone(want ? fixed : t, deps, want ? t.solution : []);
+    const g = runHiddenTest({ run: c.run, cwd: c.repo, source: t.test, lang: langOf(t), env: c.env, deps: [depsRoot] });
+    rmSync(c.run, { recursive: true, force: true });
+    if (g.pass !== want) throw new Error(`${t.id}: hidden test ${g.pass ? "passes before" : "fails after"} the change\n${g.output}`);
+    if (want) process.stderr.write(`proof ${t.id}: fails before, passes after\n`);
+  }
+  if (args["preflight-only"]) return;
+  const systems = String(args.systems ?? "none,auto").split(",");
+  const storeRoot = resolve(args.stores);
+  const outDir = resolve(args.transcripts ?? `${args.out}.transcripts`);
+  mkdirSync(outDir, { recursive: true });
+  const hidden = [...new Set([join(ROOT, "eval"), dirname(resolve(args.tasks)), REPOS, dirname(resolve(args.out)), outDir, storeRoot])];
+  for (const d of [storeRoot, dirname(resolve(args.out))]) mkdirSync(d, { recursive: true });
+  const someDir = existsSync(SHARED_TMP) ? readdirSync(SHARED_TMP, { withFileTypes: true }).find((e) => e.isDirectory()) : null;
+  await probeSandbox(tasks[0], deps, (c, transcript) => fixArm("none", join(storeRoot, "probe"), c.run, c.env, transcript, hidden, depsRoot),
+    [storeRoot, depsRoot, SHARED_TMP, ...(someDir ? [join(SHARED_TMP, someDir.name)] : [])], resolve(args.tasks));
+  if (args["probe-only"]) return;
+  const done = new Set(readJsonl(args.out).filter((r) => r.ok).map((r) => `${r.task}|${r.arm}|${r.rep}`));
+  for (const fold of folds) {
+    const jobs = [];
+    // The arms of one task run at the same time, so the load of the machine is the same for them.
+    for (let rep = 0; rep < Number(args.reps ?? 3); rep++) for (const t of tasks.filter((t) => t.kind === fold)) {
+      const group = systems.filter((s) => !done.has(`${t.id}|${s}|${rep}`)).map((s) => [t, s, rep]);
+      if (group.length) jobs.push(group);
+    }
+    const runs = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.max(1, Math.floor(Number(args.concurrency ?? 3) / systems.length)) }, async () => {
+      while (next < jobs.length) await Promise.all(jobs[next++].map(async ([t, s, rep]) => {
+        const c = newClone(t, deps);
+        runs.push(c.run);
+        const transcript = join(outDir, `${t.id}.${s}.${rep}.jsonl`);
+        const r = await runOne({ ...t, repo_dir: c.repo }, s, rep, null, await fixArm(s, join(storeRoot, s, String(rep)), c.run, c.env, transcript, hidden, depsRoot));
+        const g = runHiddenTest({ run: c.run, cwd: c.repo, source: t.test, lang: langOf(t), env: c.env, deps: [depsRoot] });
+        const recalled = s === "none" ? undefined : await recallTraced(join(storeRoot, s, String(rep)), t.prompt);
+        appendFileSync(args.out, JSON.stringify({ ...r, recalled, judge: { correct: g.pass, score: Number(g.pass), judge_agent: "hidden test" }, test_output: g.pass ? undefined : g.output, phase: `pass${"ABC".indexOf(fold) + 1}`, fold, system: s }) + "\n");
+        process.stderr.write(`pass ${fold} ${s} rep${rep} ${t.id}: ${r.ok ? `${r.total_tokens} tok, ${r.turns} turns, ${(r.duration_ms / 1000).toFixed(0)}s` : `FAILED exit=${r.exit}`} test=${g.pass} denials=${r.denials}${recalled === false ? " NO RECALL: not valid" : ""}\n`);
+      }));
+    }));
+    // The capture worker is detached and reads the origin of the clone: let it finish first.
+    if (jobs.length) await new Promise((r) => setTimeout(r, 6000));
+    for (const d of runs) rmSync(d, { recursive: true, force: true });
+    for (const s of systems.filter((x) => x !== "none")) for (let rep = 0; rep < Number(args.reps ?? 3); rep++) process.stderr.write(`store ${s} rep${rep}: ${(await countMemoryRows(join(storeRoot, s, String(rep)))).rows} rows\n`);
+  }
+}
+
+// ---- steps: where the tokens of a code task go -----------------------------------
+function cmdSteps() {
+  const sum = new Map();
+  const files = readdirSync(args.in).filter((f) => f.endsWith(".jsonl"));
+  for (const f of files) {
+    const arm = f.split(".").at(-3);
+    for (const s of transcriptSteps(readFileSync(join(args.in, f), "utf8"))) {
+      const k = `${arm}|${s.kind}`;
+      const v = sum.get(k) ?? { n: 0, tokens: 0, fresh: 0, chars: 0 };
+      v.n++; v.tokens += s.tokens; v.fresh += s.fresh; v.chars += s.result_chars;
+      sum.set(k, v);
+    }
+  }
+  console.log("arm       step     turns/run  tokens/run  new_tokens/run  result_chars/run");
+  for (const [k, v] of [...sum].sort()) {
+    const [arm, kind] = k.split("|");
+    const n = files.filter((f) => f.split(".").at(-3) === arm).length;
+    console.log(`${arm.padEnd(9)} ${kind.padEnd(8)} ${(v.n / n).toFixed(1).padStart(9)}  ${String(Math.round(v.tokens / n)).padStart(10)}  ${String(Math.round(v.fresh / n)).padStart(14)}  ${String(Math.round(v.chars / n)).padStart(16)}`);
+  }
+}
+
 // The capture hook saves in a detached worker. The next session must not start
 // before the row is there. The wait is not part of a measured time.
 async function captureDone() {
@@ -780,9 +941,11 @@ const cmd = args._[0];
 if (cmd === "run") await cmdRun();
 else if (cmd === "chain") await cmdChain();
 else if (cmd === "passes") await cmdPasses();
+else if (cmd === "fix") await cmdFix();
+else if (cmd === "steps") cmdSteps();
 else if (cmd === "curve") cmdCurve();
 else if (cmd === "prepare") cmdPrepare();
 else if (cmd === "judge") await cmdJudge();
 else if (cmd === "report") cmdReport();
 else if (cmd === "canary") await cmdCanary();
-else { console.error("usage: run | judge | report (see header)"); process.exit(2); }
+else { console.error("usage: run | chain | passes | canary | fix | steps | curve | prepare | judge | report (see header)"); process.exit(2); }

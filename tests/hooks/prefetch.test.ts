@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { definitions, findPlaces, prefetch } from "../../src/hooks/prefetch.js";
+import { definitions, findPlaces, prefetch, slowRepo } from "../../src/hooks/prefetch.js";
 import type { RecallHit } from "../../src/tools/memory/recall.js";
 
 const COOKIE = `import base64
@@ -27,13 +27,19 @@ def refund_invoice(invoice):
 `;
 
 let repo: string;
+let config: string;
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", ...a], { stdio: ["ignore", "pipe", "ignore"] });
 const put = (f: string, text: string) => { mkdirSync(join(repo, f, ".."), { recursive: true }); writeFileSync(join(repo, f), text); };
 const ask = async (prompt: string, hits: RecallHit[] = [], seen = new Set<string>()) => prefetch(repo, prompt, await findPlaces(repo, prompt), hits, seen);
 const hit = (sources: string[], content = "Q: x A: y"): RecallHit => ({ id: "stm_1", content, weight: 1, score: 1, sources, type: "observation", tier: "stm" }) as RecallHit;
 
 beforeAll(() => {
-  repo = mkdtempSync(join(tmpdir(), "prefetch-"));
+  // A folder name can hold a wildcard character: in a deny rule only the part of the user is a pattern.
+  repo = mkdtempSync(join(tmpdir(), "prefetch-[client]-"));
+  // The settings of the person who runs the tests must not count.
+  config = mkdtempSync(join(tmpdir(), "prefetch-config-"));
+  vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+  vi.stubEnv("CLAUDE_PROJECT_DIR", "");
   git("init", "-q");
   put("src/session.py", COOKIE);
   put("src/billing.py", BILLING);
@@ -41,7 +47,7 @@ beforeAll(() => {
   put("src/other.py", "def unrelated():\n    return 1\n");
   git("add", "."); git("commit", "-q", "-m", "x");
 });
-afterAll(() => rmSync(repo, { recursive: true, force: true }));
+afterAll(() => { vi.unstubAllEnvs(); for (const d of [repo, config]) rmSync(d, { recursive: true, force: true }); });
 
 describe("prefetch", () => {
   const PROMPT = "How is the session cookie signed with the secret key when a key is rotated?";
@@ -52,6 +58,98 @@ describe("prefetch", () => {
     expect(text).toContain("11\t        return base64.b64encode(value + secret_key)");
     expect(text).not.toContain("charge_invoice");
     expect(ids).toContain("code:src/session.py:sign_cookie");
+  });
+
+  it.each([
+    ["Read"], ["Read(src/**)"], ["Read(./src/session.py)"], ["Read(session.py)"], ["Read(*.py)"], ["Read(/src)"], ["Read(//REPO/src/s?ssion.py)"], ["Read(//LINK/src/**)"],
+  ])("shows no code of a file that the user closed with %s", async (rule) => {
+    // WHY: Claude Code does not apply its deny rules to a file that a hook reads.
+    const link = `${repo}-link`;
+    symlinkSync(repo, link);
+    put(".claude/settings.local.json", JSON.stringify({ permissions: { deny: ["Bash(rm *)", rule.replace("//REPO", `/${repo}`).replace("//LINK", `/${link}`)] } }));
+    try { expect((await ask(PROMPT)).text).not.toContain("sign_cookie"); } finally { rmSync(join(repo, ".claude"), { recursive: true }); rmSync(link); }
+  });
+
+  it("applies the deny rules of the user settings, and no rule that is about other files or tools", async () => {
+    const deny = (...rules: string[]) => writeFileSync(join(config, "settings.json"), JSON.stringify({ permissions: { deny: rules } }));
+    deny("Read(session.py)");
+    expect((await ask(PROMPT)).text).toBe("");
+    deny("Read(.env)", "Read(~/.ssh/**)", "Read(/src/**)", "Read(session)", "Edit(src/**)", "Bash");
+    expect((await ask(PROMPT)).text).toContain("sign_cookie");
+    writeFileSync(join(config, "settings.json"), "{ not json");
+    expect((await ask(PROMPT)).text).toBe("");
+    rmSync(join(config, "settings.json"));
+    // The rules of an organization are in a file of their own.
+    writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { deny: ["Read(/src/session.py)"] } }));
+    expect((await ask(PROMPT)).text).toBe("");
+    rmSync(join(config, "remote-settings.json"));
+  });
+
+  it("closes a folder whose name looks like a set of characters", async () => {
+    put("app/[id]/session.py", COOKIE.replace("sign_cookie", "sign_other_cookie"));
+    const show = async () => (await ask("How does sign_other_cookie use the secret key for the session?")).text;
+    expect(await show()).toContain("sign_other_cookie");
+    for (const rule of ["Read(app/[id]/**)", String.raw`Read(/app/\[id\]/session.py)`]) {
+      put(".claude/settings.json", JSON.stringify({ permissions: { deny: [rule] } }));
+      expect(await show(), rule).not.toContain("def sign_other_cookie");
+    }
+    for (const d of [".claude", "app"]) rmSync(join(repo, d), { recursive: true });
+  });
+
+  it("applies the local settings of the main checkout in a worktree", async () => {
+    const wt = `${repo}-wt`;
+    git("worktree", "add", "-q", "--detach", wt);
+    const show = async () => prefetch(wt, PROMPT, await findPlaces(wt, PROMPT)).text;
+    expect(await show()).toContain("sign_cookie");
+    put(".claude/settings.local.json", JSON.stringify({ permissions: { deny: ["Read(/src/**)"] } }));
+    try { expect(await show()).toBe(""); } finally { rmSync(join(repo, ".claude"), { recursive: true }); git("worktree", "remove", "--force", wt); }
+  });
+
+  it("does not show a secret that is in the code, and keeps the line numbers", async () => {
+    const key = ["sk", "proj", "a1B2c3D4e5F6g7H8i9J0k1L2"].join("-");
+    put("src/session.py", COOKIE.replace("# The old keys stay valid for reading.", `secret_key = secret_key or "${key}"`));
+    const { text } = await ask(PROMPT);
+    put("src/session.py", COOKIE);
+    expect(text).not.toContain(key);
+    expect(text).toContain('10\t        secret_key = secret_key or "[redacted]"');
+    expect(text).toContain("11\t        return base64");
+  });
+
+  it("does not show the end of a key block that begins before the part that is shown", async () => {
+    // WHY: the filter knows a key by its first line, and a long definition is cut.
+    const line = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0MTIzNDU2Nzg5";
+    const dashes = "-".repeat(5);
+    const body = [`    key = """${dashes}BEGIN PRIVATE KEY${dashes}`, ...Array(60).fill(line), `${dashes}END PRIVATE KEY${dashes}"""`, ...Array(40).fill("    session_cookie = sign(session_cookie, secret_key)")];
+    put("src/session.py", ["def sign_session_cookie(secret_key):", ...body].map((l, i) => (i && !l.startsWith(" ") ? `    ${l}` : l)).join("\n") + "\n");
+    const { text } = await ask(PROMPT);
+    put("src/session.py", COOKIE);
+    expect(text).toContain("103\t    session_cookie = sign(session_cookie, secret_key)");
+    expect(text).toContain("[redacted]");
+    expect(text).not.toContain(line);
+  });
+
+  it("leaves a repo that is too large to search alone after two slow prompts, for a day", async () => {
+    // A git that writes without an end is the same as one with no result in time.
+    const bin = mkdtempSync(join(tmpdir(), "prefetch-git-"));
+    writeFileSync(join(bin, "git"), "#!/bin/sh\nexec yes src/session.py:1:session\n");
+    chmodSync(join(bin, "git"), 0o755);
+    vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
+    const slow = (await findPlaces(repo, PROMPT)).slow;
+    vi.stubEnv("PATH", process.env.PATH!.replace(`${bin}:`, ""));
+    expect(slow).toBe(true);
+
+    slowRepo(bin, repo).record(true);
+    expect(slowRepo(bin, repo).skip).toBe(false);
+    slowRepo(bin, repo).record(false); // a cold disk is slow one time
+    slowRepo(bin, repo).record(true);
+    expect(slowRepo(bin, repo).skip).toBe(false);
+    slowRepo(bin, repo).record(true);
+    expect(slowRepo(bin, repo).skip).toBe(true);
+    expect(slowRepo(bin, `${repo}/src`).skip).toBe(false);
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    for (const f of readdirSync(join(bin, "slow-search"))) utimesSync(join(bin, "slow-search", f), dayAgo, dayAgo);
+    expect(slowRepo(bin, repo).skip).toBe(false);
+    rmSync(bin, { recursive: true });
   });
 
   it("reads the working tree, so an edit after the commit is visible", async () => {

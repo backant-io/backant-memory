@@ -108,6 +108,9 @@ function redactAssignments(text: string): string {
   return pos ? out + text.slice(pos) : text;
 }
 
+/** The same for a source file: a key block keeps its lines and their indentation, so the code around it stays correct. */
+export const redactFile = (text: string): string => redact(text.replace(PEM, (key) => key.replace(/\S[^\r\n]*/g, MARK)));
+
 export function redact(text: string): string {
   if (text.length < 8) return text;
   const t = text

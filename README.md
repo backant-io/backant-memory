@@ -34,6 +34,12 @@ You open Claude Code in a repo and three things happen on their own.
 
 Your agent also has the nine tools below, and the block `install` adds to your global `CLAUDE.md` tells it when to use them: recall before deciding, write after verifying.
 
+## What you save
+
+How do we know you can trust it: we asked Claude Code the same 78 questions about 8 codebases, once plain and once with backant-memory, and a blind judge graded every answer. With the code from the prompt hook it used 34% fewer tokens, was 20% faster and cost 34% less, and 168 of 282 answers were completely right against 161 of 282 for plain Claude Code. The public questions, the script and the numbers for other memory systems are in [`eval/results/LEADERBOARD.md`](./eval/results/LEADERBOARD.md).
+
+These were short questions about code. When the agent had to change code and pass a hidden test it used 22% fewer tokens on 12 tasks, and on a long task it reads a lot more code than 8 functions, so the share you save gets smaller.
+
 ## How the memory works
 
 Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically.
@@ -113,7 +119,7 @@ backant-memory forget stm_2026-01-31_1a2b3c4d
 
 Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
 
-The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it.
+The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`. A hook only sees the rules in your settings files, so for a session with rules on the command line (`--disallowedTools` or `--settings`) set `BACKANT_MEMORY_CODE=off` and you get the recall only.
 
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
@@ -161,6 +167,7 @@ Everything is optional and read from the environment.
 | `BACKANT_MEMORY_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama; falls back to `KAIROS_OLLAMA_URL` |
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
 | `BACKANT_MEMORY_TOOLS` | `core` for stdio, `full` for http | tool profile |
+| `BACKANT_MEMORY_CODE` | `on` | `off` leaves the current code out of the prompt and keeps the recall; in a repository with a few hundred MB of source the hook pauses the code for a day by itself after two slow searches |
 | `BACKANT_MEMORY_DB` | unset | `serve` only: pin one store file and skip repo resolution |
 
 A store remembers the embedding model it was built with and refuses a different one, so vector recall stays consistent across devices. Embeddings are computed on your machine through Ollama and the store is a SQLite file under your home directory.

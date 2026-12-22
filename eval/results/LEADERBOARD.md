@@ -126,7 +126,18 @@ Repos that were not used for tuning: 24 questions about two private repos (870 a
 | `code` | -32% [-42, -20] | -38% | -20% [-27, -13] | -37% [-44, -29] | 44/48 |
 | `auto` | -38% [-47, -26] | -45% | -23% [-30, -15] | -40% [-48, -31] | 43/48 |
 
-What is not proven: the gain from saved answers. See the end of the competitor ranking for all runs together.
+Final confirmation on the sealed TEST set (requests and axum, 18 tasks), one time with the final build `1cfc392`, 3 repetitions, 216 runs, no failed run:
+
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | correct |
+|---|---|---|---|---|---|---|
+| `none` | 86.3K | | 5.4 | 16.0 s | $0.078 | 26/54 |
+| `code` | -33% [-42, -21] | -38% / -26% / -34% | -43% [-51, -33] | -18% [-22, -13] | -31% [-39, -21] | 26/54 |
+| `auto` | -30% [-40, -19] | -31% / -25% / -33% | -42% [-52, -29] | -16% [-22, -10] | -20% [-34, -5] | 29/54 |
+| `log`: all answers of earlier sessions at the start | +9% [-3, +21] | +10% / +5% / +11% | -1% [-10, +10] | +7% [+1, +13] | +28% [+16, +40] | 31/54 |
+
+All sets together, 78 tasks in 8 repos, 282 answers for each arm: `code` -34% [-39, -28] tokens, -45% [-50, -40] turns, -20% [-24, -17] time, -34% [-39, -29] cost, 168 against 161 correct.
+
+What is not proven: the gain from saved answers. `auto` against `code` in the same 78 tasks: -3% [-7, +3] tokens; pass 1 -3%, pass 2 +3% [-3, +11], pass 3 -8% [-15, -1]; 169 against 168 correct.
 
 What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
 
@@ -143,6 +154,18 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
 | a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
+## Code-change tasks (Claude Code runner, 2026-12-22)
+
+`eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
+
+| arm | tokens | turns | time | cost | hidden test |
+|---|---|---|---|---|---|
+| `none` | 241K | 12.8 | 39.4 s | $0.153 | 24/24 |
+| `code` | -22% [-33, -11] | -17% [-27, -8] | -15% [-28, -2] | -13% [-20, -6] | 24/24 |
+| `auto` | -21% [-32, -9] | -22% [-32, -11] | -23% [-34, -11] | -15% [-21, -7] | 24/24 |
+
+Saved answers add nothing to the tokens here (`auto` against `code` +1% [-7, +11]). All arms solve all tasks, so this set cannot show a difference in quality. On the 2 tasks where the hook gave no code, `code` was 13% lower too: a part of the 22% can be noise. Most of the tokens go to test runs and to the context that each turn sends again.
+
 ## Competitor ranking (Claude Code runner, 2026-12-22)
 
 One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetition, 252 runs, no failed run. Each system has its own empty store. The agent-driven systems get the same instruction: look in the memory first, save what you found before the final answer. Build `f5cf655`.
@@ -158,8 +181,6 @@ One run with all systems at the same time, DEV, 36 tasks in 3 passes, 1 repetiti
 | `basic`, basic-memory | +182% [+161, +208] | +191% / +181% / +175% | +80% | +158% | 14/36 | 2.6 |
 
 Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
-
-What saved answers add to our hook, all runs together (5 repetitions on DEV and 2 on two private repos, 60 tasks): -4% [-10, +2] tokens. Pass 2 +4% [-4, +15], pass 3 -10% [-19, -1]. Not proven.
 
 ## Long sessions (Claude Code runner, 2026-12-22)
 

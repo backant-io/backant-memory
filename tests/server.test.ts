@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,6 +51,18 @@ describe("buildMemoryServer tool profiles", () => {
     expect(d.listToolNames().length).toBe(names.length);
   });
 
+  // WHY: alwaysLoad puts the core tool list in every context of every session and
+  // subagent, so each character is paid again and again. Say more in the skill, not here.
+  it("core tool list stays below 4,500 characters", async () => {
+    const s = await srv("core");
+    const client = new Client({ name: "size", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([s.createMcpServer().connect(a), client.connect(b)]);
+    const { tools } = await client.listTools();
+    expect(tools).toHaveLength(9);
+    expect(JSON.stringify(tools).length).toBeLessThan(4500);
+  });
+
   it("has no kairos-cycle wording in tool descriptions", async () => {
     const s = await srv("full");
     for (const d of s.listToolDescriptions()) {
@@ -58,6 +72,20 @@ describe("buildMemoryServer tool profiles", () => {
 });
 
 describe("consolidated tool dispatch", () => {
+  // WHY: the short texts do not list each field, and an episode or an edge with a gap
+  // was stored without a sign. dream_source_id is internal: a normal call does not have it.
+  it("names the missing fields, and links two rows without dream_source_id", async () => {
+    const s = await srv("core");
+    await expect(s.callTool("procedure", { action: "grounding", situation: "x", action_type: "fix" })).rejects.toThrow("grounding needs trigger");
+    await expect(s.callTool("procedure", { action: "outcome", procedure_id: "p", outcome: "success", judge_confirmed: true, evidence: "e" })).rejects.toThrow("outcome needs situation, action_type");
+    await expect(s.callTool("memory_graph", { action: "propose", from: "a", to: "b" })).rejects.toThrow("propose needs type, reason");
+    const e = (await s.callTool("memory_graph", { action: "propose", from: "a", to: "b", type: "contradicts", reason: "r" })) as any;
+    expect(e.edge_id).toBeGreaterThan(0);
+    // an older session still sends null, as the earlier schema permitted
+    const old = (await s.callTool("memory_graph", { action: "propose", from: "a", to: "b", type: "supports", reason: "r", dream_source_id: null })) as any;
+    expect(old.edge_id).toBeGreaterThan(e.edge_id);
+  });
+
   it("memory_write routes by tier, requires a reason for ltm, and memory_recall returns {hits} with a nudge when empty", async () => {
     const s = await srv("core");
     const empty = (await s.callTool("memory_recall", { cue: "anything at all" })) as any;
