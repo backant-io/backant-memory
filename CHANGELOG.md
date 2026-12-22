@@ -2,7 +2,7 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
-## Unreleased
+## 0.5.0 (2026-12-22)
 
 Upgrade notes:
 
@@ -33,6 +33,8 @@ Changes:
 - The global store of the HTTP daemon is in `BACKANT_MEMORY_HOME`.
 - `memory_recall` with a larger `k` no longer returns the shorter cached list.
 - A cut text no longer ends with half of an emoji.
+- Session summaries and recall keep no text that tries to give orders to an agent, no tags and no hidden characters.
+- Patched versions of the MCP SDK and its web server parts.
 
 ## 0.4.1 (2026-09-24)
 
