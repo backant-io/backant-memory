@@ -116,7 +116,17 @@ Runner: `EVAL_AGENT=claude`, `EVAL_MODEL=sonnet`, judge sonnet. Not comparable t
 
 What makes the difference: a turn sends the full context again, and the hook removes about half of the turns. It adds the current code of up to 8 functions to the prompt (two git calls and BM25, no model, no index).
 
-What is not proven: the gain from saved answers. In passes 2 and 3 it is -6% [-15, +3].
+Control: only the last sentence of the hook text ("open all the places together in one message, then answer"), with no code, gives -10% [-17, -4] tokens and 40/72 correct. So the code gives most of the gain.
+
+Repos that were not used for tuning: 24 questions about two private repos (870 and 1,200 files), 2 repetitions, 144 runs, no failed run.
+
+| arm | tokens | turns | time | cost | correct |
+|---|---|---|---|---|---|
+| `none` | | | | | 42/48 |
+| `code` | -32% [-42, -20] | -38% | -20% [-27, -13] | -37% [-44, -29] | 44/48 |
+| `auto` | -38% [-47, -26] | -45% | -23% [-30, -15] | -40% [-48, -31] | 43/48 |
+
+What is not proven: the gain from saved answers. In passes 2 and 3 of DEV it is -6% [-15, +3], in the private repos -4% [-15, +10], and in all 60 tasks of both sets -6% [-12, 0].
 
 What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
 
@@ -131,6 +141,7 @@ Subagents (12 tasks, one repetition, the main agent must start one): tokens of t
 | code of the functions that the shown code calls | it replaces better places; only their file and lines are listed |
 | fill the store from old sessions | recall finds rows that are no better than random rows, not merged |
 | a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
+| a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
 
 ## Competitor ranking
 

@@ -491,6 +491,12 @@ async function systemArm(name, store) {
       const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
       return { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", "prompt-recall.js")}`, timeout: 10 }] }] }, mcp: {}, tools, env, checkDaemon: false };
     }
+    // Ablation of code: only the sentence that comes after the code, with no code.
+    // It shows how much of the result is the wording.
+    case "nudge": {
+      const out = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Open all the places that you need together in one message (line ranges), then answer. When you have sufficient facts, answer with no more tool calls." } };
+      return { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `echo '${JSON.stringify(out)}'` }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false };
+    }
     // No hooks and no MCP. The agent recalls and writes with the shell verbs.
     // Same use-and-save sentence as the other agent-driven systems; only the
     // tool sentence differs. Empty store, cold path (port 9), like auto.
@@ -545,7 +551,7 @@ async function cmdPasses() {
     await pool(jobs);
     // Fail loud: a system that saved nothing is the same as "none", and its rows
     // would look like a valid result.
-    for (const s of systems.filter((x) => x !== "none" && x !== "code")) for (let rep = 0; rep < reps; rep++) {
+    for (const s of systems.filter((x) => !["none", "code", "nudge"].includes(x))) for (let rep = 0; rep < reps; rep++) {
       const n = await storeRows(join(storeRoot, s, String(rep)));
       process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
       if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);

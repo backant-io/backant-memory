@@ -49,6 +49,8 @@ Task line: `{"id","kind":"K|D|C","repo_dir","prompt","gold","facts":[...],"evide
 
 `eval/tasks/public-dev.jsonl` (flask, express, ripgrep, cobra) is for hill-climbing; `eval/tasks/public-test.jsonl` (requests, axum) is sealed for confirmation. Each task pins a public repo commit; `node eval/run.mjs prepare --tasks <file>` clones them into `eval/.repos/`.
 
+Our arms for `passes --systems`: `auto` (the prompt hook and captured answers), `code` (the prompt hook only, nothing is saved) and `nudge` (only the last sentence of the hook text, no code). `auto` against `code` is what the memory adds. `code` against `nudge` is what the code adds.
+
 Competitors for `passes --systems`: `kg`, `basic`, `native`, `lean` (`memory-lean@1.7.0`), `bank` (`@allpepper/memory-bank-mcp@0.2.2`), `sqlite` (`@pepk/mcp-memory-sqlite@1.1.1`) and `claude-mem` (`claude-mem@17.3.7`, needs bun). Each one has a pinned version, an empty store, its own HOME in the store, no telemetry and the same instruction; only the sentence that names the tools changes. Before a ranking, do the save-and-find check: `node eval/run.mjs canary --tasks eval/tasks/public-dev.jsonl --systems kg,basic,native,lean,bank,sqlite,claude-mem --stores <empty dir>`. The first check of `claude-mem` downloads about 900 MB for its vector search and can fail; do it again, and use the same `--stores` for `passes`.
 
 `claude-mem` runs without its observer, hooks and session-start context. The observer starts more model sessions through the Claude CLI and writes to the live Claude Code directory. The numbers are for its save and search tools, not for the full plugin.
