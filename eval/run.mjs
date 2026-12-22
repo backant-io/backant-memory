@@ -26,6 +26,7 @@ import { claudeMemWorker } from "./claude-mem.mjs";
 import { cliPathEnv, cliToolsSentence, CLI_SHELL_ALLOW, installCliWrapper } from "./cli-arm.mjs";
 import { memoryUse } from "./memory-use.mjs";
 import { countMemoryRows, installDeps, linkDeps, materializeRepo, privateDir, recallTraced, runHiddenTest, transcriptSteps } from "./code-change.mjs";
+import { wrapHookCommand } from "./grok-hook-input.mjs";
 import { allowRulesFor, bashPrefixes, SAFE_SHELL_PREFIXES } from "./readonly-shell.mjs";
 import { readTrace, storeRows, wantHooks } from "./guard.mjs";
 import { firstGood, interleavedJobs, interval, mean, pairRuns, runNoise, seeded } from "./stats.mjs";
@@ -165,6 +166,12 @@ function writeGrokHome(dir, a) {
       }],
     };
     hooks.PreToolUse = [...(hooks.PreToolUse ?? []), gate];
+  }
+  // Hooks read Claude field names. This runner sends other names, so rewrite
+  // stdin before each hook command. The probe and the prompt prepend stay as they are.
+  const hookInput = join(ROOT, "eval", "grok-hook-input.mjs");
+  for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks ?? []) {
+    if (h.command) h.command = wrapHookCommand(NODE, hookInput, h.command);
   }
   writeFileSync(join(home, "hooks", "eval.json"), JSON.stringify({ hooks }, null, 2));
   writeFileSync(join(home, "config.toml"), "# eval isolation\n[compat.claude]\nhooks = false\nmcps = false\n[compat.cursor]\nhooks = false\nmcps = false\n");
