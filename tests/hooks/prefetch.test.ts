@@ -70,6 +70,14 @@ describe("prefetch", () => {
     expect((await ask(PROMPT)).text).not.toContain("tests/test_session.py");
   });
 
+  it("names the place of a function that the shown code calls: the agent opens it without a search", async () => {
+    put("src/session.py", COOKIE + "        \n    def rotate_cookie(self):\n        return normalize_bytes(self)\n\ndef normalize_bytes(x):\n    y = x\n    return y\n");
+    const { text } = await ask("When does the session store rotate the cookie?");
+    expect(text).toContain("return normalize_bytes(self)");
+    expect(text).toMatch(/Other places in this area: .*src\/session\.py:16-18 normalize_bytes/);
+    put("src/session.py", COOKIE);
+  });
+
   it("does not repeat a definition that the session has already", async () => {
     const first = await ask(PROMPT);
     expect((await ask(PROMPT, [], new Set(first.ids))).text).not.toContain("sign_cookie\n");
