@@ -524,6 +524,10 @@ async function systemArm(name, store) {
       mkdirSync(dir, { recursive: true });
       return { hooks: {}, mcp: {}, settings: { autoMemoryEnabled: true, autoMemoryDirectory: dir }, tools: [...tools, `Write(/${dir}/**)`, `Edit(/${dir}/**)`], allowWrite: true, env: {}, checkDaemon: false, append: useAndSave(`It is Claude Code's auto-memory directory ${dir} (MEMORY.md and the files in it).`) };
     }
+    // As a user gets them: the text that `install` writes to CLAUDE.md, and the own text of
+    // Claude Code. Nobody tells the agent to save, so these two show if it saves by itself.
+    case "product": return { ...await systemArm("backant", store), append: readFileSync(join(ROOT, "assets", "claude-md-section.md"), "utf8") };
+    case "native-default": return { ...await systemArm("native", store), append: undefined };
     default: throw new Error(`unknown system ${name}`);
   }
 }

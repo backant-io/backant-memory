@@ -36,8 +36,8 @@ State of 2026-12-22 (read "Current best" in eval/results/LEADERBOARD.md): the pr
 2. Collect: fetch all hillclimb/* branches; read each track's newest eval/results/<track>/*.md and WINS.md.
 3. Check claims: re-run the 2-3 best candidates against current hillclimb/main on DEV, 3 reps, interleaved with "none", same runner. A win is real only if the 95% bootstrap interval of the whole-run token ratio against the current best is below 1.0 (or time improves with tokens not worse) and correctness loses at most 1 answer per 36.
 4. Merge: rebase real wins onto hillclimb/main one at a time, run `npm test` and the DEV check after each, keep commits plain. Tell the tracks to rebase on the new best.
-5. Confirm: run the new best once on the sealed TEST set (eval/tasks/public-test.jsonl) against none and against the best competitor. Never use TEST to choose between variants.
-6. Every 5th round: full competitor ranking on DEV and TEST (--systems none,code,auto,log,kg,basic plus every competitor a track added and verified).
+5. Confirm: eval/tasks/public-test.jsonl is used (opened one time on 2026-12-22 for 0.5.0). Write a new sealed file with 2 or more other public repos before you choose the next candidate, then run the new best on it one time, against none and against the best competitor. Never use it to choose between variants.
+6. Every 5th round: full competitor ranking on DEV (--systems none,code,auto,log,kg,basic plus every competitor a track added and verified).
 7. Update eval/results/LEADERBOARD.md: current best (commit), all metrics with intervals (whole-run tokens, tokens per pass, time, correctness, memory size, hook latency), the competitor ranking, which agent/model/judge, and "Open ideas" from all tracks. Re-assign a track that has no win for 5 rounds to the best open idea.
 8. When a TEST-confirmed best beats main on TEST: open or update one PR from hillclimb/main to main with the numbers.
 
