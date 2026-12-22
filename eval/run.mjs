@@ -281,12 +281,12 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     process.stderr.write(`eval daemon on ${a.env.BACKANT_MEMORY_PORT} is down; stopping\n`);
     process.exit(3);
   }
-  if (EVAL_AGENT === "grok" && armName === "native") {
+  if (EVAL_AGENT === "grok" && a.settings?.autoMemoryEnabled) {
     return {
       task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
       ok: false, exit: 2, tokens: { input: 0, cache_read: 0, cache_create: 0, output: 0 }, total_tokens: 0,
       cost_usd: null, turns: null, duration_ms: 0, wall_ms: 0, denials: 0, result: null,
-      stderr: "native arm is Claude Code auto-memory; skipped under EVAL_AGENT=grok",
+      stderr: `${armName} uses the auto-memory of Claude Code; skipped under EVAL_AGENT=grok`,
     };
   }
   const dir = mkdtempSync(join(tmpdir(), "memeval-"));
