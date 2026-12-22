@@ -5,7 +5,7 @@ import type { Embedder } from "../ollama/embeddings.js";
 import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import type { MemoryDb } from "./libsql-db.js";
-import { isAgentOrder, noTags } from "./neutralize.js";
+import { isAgentOrder, isHostileRow, noTags } from "./neutralize.js";
 import { redactSpoken } from "./redact.js";
 
 /** A prompt shows not more of a row than this. */
@@ -13,11 +13,13 @@ const MAX_CHARS = 900;
 /** Nobody types more than this. The search for tags is slow in a text with thousands of them. */
 const MAX_TYPED = 50_000;
 const MIN_WORDS = 5;
-const MIN_WORDS_NO_RULE = 12;
+const MIN_WORDS_NO_RULE = 8;
 /** "Always use pnpm." */
 const MIN_WORDS_ALWAYS = 3;
 
 const MAX_SAID = 6;
+/** Cosine of two messages about the same thing. In 6 of 6 test updates the new value was the nearest later message, at 0.55 to 0.68. */
+const MIN_NEAR = 0.55;
 /**
  * The lowest score that a prompt shows, for rows of the agent and for words of the user. Measured on
  * labelled rows of real prompts and on eval/tasks/facts.jsonl. A row of the agent is about one thing:
@@ -33,6 +35,8 @@ const NOT_FOR_PROMPTS = ["user_said", "session_summary", "handoff_brief", "task_
 const RULE = /\b(?:should(?:n'?t)?|must|needs? to|ha(?:s|ve) to|always|never|only|don'?t|do not|no need|instead|because|since|rather|prefer|wants?|goal|rule|every|from now on|we|our|not allowed|soll(?:en|te|ten)?|muss|müssen|immer|nie|niemals|nur|keine?[nrms]?|weil|wir|unsere?[nrms]?)\b/i;
 
 const ALWAYS = /\b(?:always|never|immer|nie|niemals)\b/i;
+/** "The pods are capped at 300 open files": a short fact has no word of a rule. */
+const FACT = /\b(?:is|are|was|were|has|have|had|ist|sind|war|hat|haben)\b/i;
 
 /** A text that the user pasted. The end tag has the id too, `</pasted_content id="2984">`: the pasted text can hold an end tag, but not with this id. */
 const PASTED = /<pasted_content\b(\sid="[^"]*")?[^>]*>[\s\S]*?(?:<\/pasted_content\1\s*>|$)/gi;
@@ -49,8 +53,8 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
  * only"), or null. The model does not save it reliably: with the shipped instructions it kept 13
  * of 20 told facts, and each fact that was not saved was lost for the next session.
  *
- * In 600 real prompts of one developer 25% had such a statement. This rule finds 9 of 10 of them
- * and takes 54% of all prompts. The others cost little: a row shows only next to a similar prompt.
+ * In 600 real prompts of one developer 25% had such a statement. This rule finds 99% of them and
+ * takes 65% of all prompts. The others cost little: a row shows only next to a similar prompt.
  */
 export function lastingStatement(prompt: string): string | null {
   const typed = prompt.replace(PASTED, " ");
@@ -60,7 +64,7 @@ export function lastingStatement(prompt: string): string | null {
   const lasting = all.filter((s) => {
     if (/[?？]$/.test(s)) return false;
     const words = [...WORDS.segment(s)].filter((w) => w.isWordLike).length;
-    return words >= (RULE.test(s) ? (ALWAYS.test(s) ? MIN_WORDS_ALWAYS : MIN_WORDS) : MIN_WORDS_NO_RULE);
+    return words >= (ALWAYS.test(s) ? MIN_WORDS_ALWAYS : RULE.test(s) || FACT.test(s) ? MIN_WORDS : MIN_WORDS_NO_RULE);
   });
   // A text that the user pasted can hold an order for an agent. It must not come back as a rule of the user.
   if (!lasting.length || isAgentOrder(own, true)) return null;
@@ -105,7 +109,32 @@ export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
     recall({ ...deps, embedder, input: { cue, k: MAX_SAID, types: ["user_said"], min_score: limit(MIN_SCORE_SAID) } }),
   ]);
   if (found.every((r) => r.status === "rejected")) throw (found[0] as PromiseRejectedResult).reason;
-  return found.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const [rows, said] = found.map((r) => (r.status === "fulfilled" ? r.value : []));
+  return [...rows!, ...(await withUpdates(deps.db, said!, limit(MIN_NEAR) ?? 0))];
+}
+
+/**
+ * The two best matches bring their nearest later message, in the place behind them. An update often has
+ * other words than the question ("geocoder, 90 calls a minute", then "map provider, 24 lookups"), and the
+ * old value alone gives a wrong answer. A later question about it is near too, but it tells nothing new.
+ */
+async function withUpdates(db: MemoryDb, said: RecallHit[], minNear: number): Promise<RecallHit[]> {
+  const out = [...said];
+  for (const old of said.slice(0, 2)) {
+    const later = await db.get<Omit<RecallHit, "sources" | "score"> & { sources: string; distance: number }>(
+      `SELECT m.id, m.content, m.weight, m.sources, m.type, m.tier, m.created, m.last_reinforced, vector_distance_cos(m.embedding, o.embedding) AS distance
+       FROM memory o JOIN memory m ON m.repo = o.repo AND m.type = o.type AND m.created > o.created
+       WHERE o.id = ? AND m.valid_to IS NULL AND m.embedding IS NOT NULL AND (instr(m.content, '?') = 0 OR instr(m.sources, 'AskUserQuestion') > 0)
+       ORDER BY distance LIMIT 1`,
+      [old.id]
+    );
+    if (!later || !(1 - later.distance >= minNear) || isHostileRow(later)) continue;
+    const { distance: _distance, sources, ...row } = later;
+    const at = out.findIndex((h) => h.id === row.id);
+    const [hit] = at < 0 ? [{ ...row, sources: JSON.parse(sources) as string[], score: old.score }] : out.splice(at, 1);
+    out.splice(out.indexOf(old) + 1, 0, hit!);
+  }
+  return out.slice(0, MAX_SAID);
 }
 
 /** `forget` leaves this key, not the text: an old session must not bring back what the user deleted. */

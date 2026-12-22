@@ -53,6 +53,12 @@ describe("lastingStatement", () => {
     }
   });
 
+  it("takes a short fact with no word of a rule", () => {
+    const fact = "fyi live pods are capped at 300 open files, sockets included.";
+    expect(lastingStatement(`${fact} one sentence back pls`)).toBe(`${fact} one sentence back pls`);
+    expect(lastingStatement("The test server is offline today.")).not.toBeNull();
+  });
+
   it("takes a short rule and a language with no spaces between words", () => {
     for (const p of ["Always use pnpm.", "Never push to main.", "Immer erst testen."]) expect(lastingStatement(p), p).toBe(p);
     const zh = "我们只在星期四部署到生产环境，因为星期五没有人看监控系统。";
@@ -170,6 +176,23 @@ describe("recallForPrompt", () => {
     const near = await recallForPrompt({ db, embedder, input: { cue, k: 20 } });
     expect(near.map((h) => h.content)).not.toContain("We never paint the office on Friday.");
     expect(near.map((h) => h.type)).not.toContain("session_summary");
+    await db.close();
+  });
+
+  it("brings the new value with the old one, also when the new message has other words than the question", async () => {
+    // WHY: "our key is good for 90 calls a minute" was place 1 and "New terms from the map provider: 24 lookups" place 7.
+    // The agent answered with the old limit in 4 of 4 runs, and with full confidence.
+    const at: [RegExp, number[]][] = [[/^Instruct/, [1, 0, 0]], [/geocoder/, [0.8, 0.6, 0]], [/map provider/, [0.4, 0.8, 0.45]], [/How long/, [0.7, 0.7, 0.1]], [/other/, [0.6, 0, 0.8]]];
+    const near = { embed: async (t: string) => { const v = new Float32Array(1024); at.find(([re]) => re.test(t))![1].forEach((x, i) => (v[i] = x)); return v; } } as unknown as Embedder;
+    const db = await openMemoryDb({ localPath: join(dir, `${n++}.db`), repo: "o/r" });
+    const say = (text: string, day: number) => saveStatement(db, near, text, () => new Date(Date.UTC(2026, 11, day)));
+    await say("The geocoder key is good for 90 calls a minute.", 1);
+    await say("New terms of the map provider: 24 lookups a minute.", 5);
+    await say("How long does the geocoder loop wait? We have a list.", 6); // nearer to the old one, but a question
+    for (let i = 0; i < 6; i++) await say(`An other thing that is ready since day ${i}.`, 10 + i);
+    const said = (await recallForPrompt({ db, embedder: near, input: { cue: "wait time for the coordinates", k: 4 } })).map((h) => h.content);
+    expect(said).toHaveLength(6);
+    expect(said.indexOf("New terms of the map provider: 24 lookups a minute.")).toBe(said.indexOf("The geocoder key is good for 90 calls a minute.") + 1);
     await db.close();
   });
 
