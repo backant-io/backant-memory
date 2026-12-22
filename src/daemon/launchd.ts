@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, isAbsolute, relative, resolve } from "node:path";
+import { nodePath } from "../paths.js";
 
 export const SERVICE_LABEL = "io.backant.memory";
 export type ExecFn = (cmd: string, args: string[]) => Promise<{ stdout: string; code: number }>;
@@ -160,7 +161,7 @@ export async function installService(
   // only a back-compat fallback: under the global bin it is the bin shim, and
   // under npm postinstall it is dist/postinstall.js — both wrong for the plist.
   const cliPath = opts.cliPath ?? process.argv[1];
-  writeFileSync(plist, renderPlist({ nodePath: process.execPath, cliPath, port, logDir: ld, home: opts.home }));
+  writeFileSync(plist, renderPlist({ nodePath: nodePath(), cliPath, port, logDir: ld, home: opts.home }));
   // launchd keeps the definition it loaded: bootstrap on a loaded job returns 5
   // and kickstart restarts the old one, so plist changes never take effect.
   // Boot it out first; "not loaded" is fine.

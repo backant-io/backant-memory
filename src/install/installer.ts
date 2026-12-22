@@ -2,7 +2,7 @@ import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync } from "node:fs";
-import { defaultHome, resolvePaths } from "../paths.js";
+import { defaultHome, nodePath, resolvePaths } from "../paths.js";
 import { ensureToken } from "../daemon/token.js";
 import { hasLaunchd, installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
@@ -105,7 +105,7 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   if (!o.noHook) {
     const settings = join(claudeDir, "settings.json");
     for (const { event, file, timeout, matcher } of HOOKS) {
-      const command = `${quote(process.execPath)} ${quote(join(bundleDir, `hooks/${file}.js`))}`;
+      const command = `${quote(nodePath())} ${quote(join(bundleDir, `hooks/${file}.js`))}`;
       // Another node version or npm prefix wrote another command: the hook would run two times.
       unregisterHook(settings, `${PACKAGE_HOOKS}${file}.js`, event, command);
       registerHook(settings, command, { event, timeout, matcher });

@@ -32,6 +32,7 @@ Changes:
 - `doctor` shows the fixed part (first call, number and tokens of the tools) and warns when it is more than half of the window.
 - When the tools fill the context and a session compacts again after less than 20 calls, one message tells you. The model does not see it.
 - Before a compaction the summary is asked to keep your standing instructions, open tasks, decisions and ids. After it, the session gets back the last request, the files changed and read, and the commands that worked.
+- With a Node from Homebrew, the hooks and the service now start with `/opt/homebrew/bin/node`. Before, they kept the folder of the version, and the next `brew upgrade node` stopped the complete memory. Run `backant-memory install` one time to get the new path; `doctor` shows a Node that is not there.
 - `install` downloads the embedding model when Ollama does not have it, and the service checks it. Before, nothing did, and each save of a new user failed with a 404 until they pulled the model by hand.
 - `install` works on Linux: hooks, skill and MCP server, with no always-on service. Before, it stopped at `launchctl` and registered nothing.
 - `doctor` checks Ollama and the embedding model. The service uses `BACKANT_MEMORY_OLLAMA_URL` too.

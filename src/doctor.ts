@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { defaultHome, resolvePaths } from "./paths.js";
 import { hasLaunchd, serviceStatus, plistPath, parsePlistSettings } from "./daemon/launchd.js";
 import { siblingIsHealthy } from "./daemon/supervisor.js";
@@ -14,8 +14,10 @@ import { contextLine, recentLoad } from "./context-load.js";
 export function hookChecks(hooks: unknown): Array<[string, boolean]> {
   return HOOKS.map(({ event, file, what }) => {
     const path = new RegExp(`"([^"]*hooks/${file}\\.js)"|(\\S*hooks/${file}\\.js)`);
-    const found = commandsOf(hooks, event).flatMap((c) => { const m = path.exec(c); return m ? [m[1] ?? m[2]!] : []; });
-    return [`hook: ${event} ${what}${found.length > 1 ? ` (registered ${found.length} times)` : ""}`, found.length === 1 && existsSync(found[0]!)];
+    const found = commandsOf(hooks, event).filter((c) => path.test(c));
+    // An upgrade of node can delete the node of the command.
+    const gone = found.flatMap((c) => [/^"([^"]+)"|^(\S+)/.exec(c)!, path.exec(c)!]).map((m) => m[1] ?? m[2]!).find((f) => isAbsolute(f) && !existsSync(f));
+    return [`hook: ${event} ${what}${found.length > 1 ? ` (registered ${found.length} times)` : ""}${gone ? ` (${gone} is not there; run 'backant-memory install')` : ""}`, found.length === 1 && !gone];
   });
 }
 
