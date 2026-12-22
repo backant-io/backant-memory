@@ -195,10 +195,12 @@ Agents started after this table, from `hillclimb/main` at `214a18a`:
 
 | track | agent |
 |---|---|
-| memory-adds | `bc-c91c309d-02ac-5aa8-bd3e-bb1d13e5a4ff` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-d273492c-15c3-5db2-82a9-cdc8b717e98e`. |
-| facts-not-in-code | `bc-30be1690-63f8-5b1b-8568-48e146be95f6` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-a04cd89f-ab09-5747-a027-6b8455b5d498`. |
-| selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e`. First row: evidence functions shown as code 57/148 (38.5%). Tokens not measured. |
-| competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78`. First row: `flask-1-A` `kg` 172556 tokens, 12 turns, 2 memory calls. Full ranking not finished. |
+| memory-adds | `bc-c91c309d-02ac-5aa8-bd3e-bb1d13e5a4ff` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-d273492c-15c3-5db2-82a9-cdc8b717e98e` dead the same way after 2026-12-22 21:51 UTC: setup finished, status still RUNNING, transcript export `{"messages":[]}`, no branch `hillclimb/memory-adds`. No stop tool was available. |
+| facts-not-in-code | `bc-30be1690-63f8-5b1b-8568-48e146be95f6` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-a04cd89f-ab09-5747-a027-6b8455b5d498` dead the same way after 2026-12-22 21:51 UTC: setup finished, status still RUNNING, transcript export `{"messages":[]}`, no branch `hillclimb/facts-not-in-code`. No stop tool was available. |
+| selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e`. First row: evidence functions shown as code 57/148 (38.5%). Tokens not measured. Last push `28f6c04` at 2026-12-22 21:36 UTC. |
+| competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78`. First row: `flask-1-A` `kg` 172556 tokens, 12 turns, 2 memory calls. Full ranking not finished. Last push `44e1b08` at 2026-12-22 21:45 UTC. |
+
+The transcript export is empty for selection and competitors too, and those two did push. An empty export alone does not show that an agent is dead. The two replacement tracks had no branch and no result row. No limit text was returned. More tracks wait until memory-adds and facts-not-in-code each have a first result row.
 
 ## Code-change tasks (Claude Code runner, 2026-12-22)
 
