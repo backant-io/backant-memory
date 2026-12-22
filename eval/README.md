@@ -55,7 +55,7 @@ Competitors for `passes --systems`: `kg`, `basic`, `native`, `lean` (`memory-lea
 
 A row has `memory_calls`: the number of calls to the memory of that system. If a memory hook or server had a timeout, the row has `memory_fault` and `ok: false`: `curve`, `judge` and `report` do not count it, and the same `passes` command does that task again.
 
-`eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the 30 tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
+`eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):
 - `EVAL_AGENT=grok` (default) runs `grok -p --output-format json --model $EVAL_MODEL`

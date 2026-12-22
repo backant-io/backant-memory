@@ -1,11 +1,11 @@
-/goal Run and steer 29 parallel cloud agents that hill-climb backant-memory, and integrate their wins, until backant-memory is the coding-agent memory that saves the most tokens and time on later work in a codebase with answers that stay correct, proven on the sealed public TEST set against no memory and against every competitor memory system. Do not stop: after each confirmed best, start the next round.
+/goal Run and steer the cloud agents of eval/cloud/tracks.json that hill-climb backant-memory, and integrate their wins, until backant-memory is the coding-agent memory that saves the most tokens and time on later work in a codebase with answers that stay correct, proven on the sealed public TEST set against no memory and against every competitor memory system. Do not stop: after each confirmed best, start the next round.
 
 # Your role
 
 You are the orchestrator and the integrator. You do not hill-climb one idea yourself. You (1) make the eval run on the models we use, (2) start one cloud agent per track, (3) watch them, (4) merge real wins into hillclimb/main, (5) confirm on TEST, (6) keep the leaderboard true.
 
 Repo: https://github.com/backant-io/backant-memory (PUBLIC). Start from branch hillclimb/main.
-Read first: eval/cloud/GOAL.md (the protocol every track agent follows), eval/cloud/tracks.json (30 tracks; "integrator" is you), eval/README.md, eval/run.mjs, eval/results/LEADERBOARD.md.
+Read first: eval/cloud/GOAL.md (the protocol every track agent follows), eval/cloud/tracks.json (14 tracks; "integrator" is you), eval/README.md, eval/run.mjs, eval/results/LEADERBOARD.md.
 
 # Step 0: make the eval model-neutral (before you start any agent)
 
@@ -26,7 +26,9 @@ Start slowly. The account runs at most 20 machines. On 2026-12-12 twenty agents 
 - An agent with no message for 10 minutes is dead. Write it down, stop it if you can, and give its track to a new agent.
 - If agents stop at the same time, a limit of the account is probable. Report it with the exact message and continue with fewer agents.
 
-Measure first, then invent. You run the baseline on your own machine: none and auto, folds A,B,C, 3 repetitions, DEV. Commit its table. Then give one agent to each branch that has a product change that nobody measured: relevance-gate, k-and-length, capture-dedupe, query-formulation, area-map, decay-forgetting, procedures, session-start, compaction, failures. Start a new idea only when these have numbers.
+Measure first, then invent. You run the track grok-confirm on your own machine and commit its table before you start an agent.
+
+State of 2026-12-22 (read "Current best" in eval/results/LEADERBOARD.md): the prompt hook adds the current code of the functions that the prompt is about, and that gives the gain. Captured answers now only help to rank that code. Thus these branches of round 1 are closed, do not measure them: capture-content, capture-filter, capture-dedupe, area-map, query-formulation, k-and-length, relevance-gate, injection-wording, decay-forgetting, staleness, procedures, failures, precompact-capture, session-start, compaction, hook-latency, storage-scale, embedding-model. Compare each new idea with `code`, not only with `none`.
 
 # Step 2: the loop (every round, about every few hours)
 
@@ -35,7 +37,7 @@ Measure first, then invent. You run the baseline on your own machine: none and a
 3. Check claims: re-run the 2-3 best candidates against current hillclimb/main on DEV, 3 reps, interleaved with "none", same runner. A win is real only if the 95% bootstrap interval of the whole-run token ratio against the current best is below 1.0 (or time improves with tokens not worse) and correctness loses at most 1 answer per 36.
 4. Merge: rebase real wins onto hillclimb/main one at a time, run `npm test` and the DEV check after each, keep commits plain. Tell the tracks to rebase on the new best.
 5. Confirm: run the new best once on the sealed TEST set (eval/tasks/public-test.jsonl) against none and against the best competitor. Never use TEST to choose between variants.
-6. Every 5th round: full competitor ranking on DEV and TEST (--systems none,auto,log,kg,basic plus every competitor a track added and verified).
+6. Every 5th round: full competitor ranking on DEV and TEST (--systems none,code,auto,log,kg,basic plus every competitor a track added and verified).
 7. Update eval/results/LEADERBOARD.md: current best (commit), all metrics with intervals (whole-run tokens, tokens per pass, time, correctness, memory size, hook latency), the competitor ranking, which agent/model/judge, and "Open ideas" from all tracks. Re-assign a track that has no win for 5 rounds to the best open idea.
 8. When a TEST-confirmed best beats main on TEST: open or update one PR from hillclimb/main to main with the numbers.
 
