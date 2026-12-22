@@ -199,6 +199,29 @@ Agents started after this table, from `hillclimb/main` at `214a18a`:
 | selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e` |
 | competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78` |
 
+## Upper limit of the code selection (Claude Code runner, 2026-12-23)
+
+What does a perfect selection save? A test hook showed exactly the functions with the evidence lines of the question (4.1 functions, 4,967 characters, 99.6% of the evidence lines) and the same last sentence. DEV, 36 tasks, 1 repetition, against the 2 repetitions of the table above on the same tasks.
+
+| what the prompt hook shows | evidence lines shown | tokens | turns | time | correct | answers with no tool call |
+|---|---|---|---|---|---|---|
+| nothing (`none`) | 0% | 84.0K | 5.9 | 15.5 s | 35/72 | 0% |
+| the product (`code`) | 50% | -33% [-42, -23] | -48% | -20% [-25, -15] | 42/72 | 17% |
+| a perfect selection | 99.6% | -54% [-62, -44] | -65% | -29% [-35, -22] | 21/36 | 44% |
+
+So -54% tokens and -29% time are the limit of this method on short questions. The rest is the fixed context of Claude Code (20K tokens in each call) and the time to write the answer. 10 points more evidence are about 4 points fewer tokens.
+
+Ideas for a better selection, measured as evidence lines shown, with no agent runs. DEV was used to choose, TEST only to check:
+
+| idea | DEV | TEST | decision |
+|---|---|---|---|
+| now: word ranking (BM25), 8 functions | 49.8% | 35.2% | |
+| the embedding model ranks the best 40 functions again | 56.0% | 36.1% | no: 0.5 to 1.4 s for each prompt, and nearly no gain on TEST |
+| a bonus for functions that the best functions call | 54.1% | 35.2% | no |
+| a bonus for functions that call the best functions | 54.5% | 36.1% | no |
+| words of the best functions added to the question | 54.5% | 32.0% | no |
+| 10 functions, no relative limit | 51.8% | 36.1% | no: 830 characters more |
+
 ## Code-change tasks (Claude Code runner, 2026-12-22)
 
 `eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
