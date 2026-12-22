@@ -527,6 +527,12 @@ async function systemArm(name, store) {
     // As a user gets them: the text that `install` writes to CLAUDE.md, and the own text of
     // Claude Code. Nobody tells the agent to save, so these two show if it saves by itself.
     case "product": return { ...await systemArm("backant", store), append: readFileSync(join(ROOT, "assets", "claude-md-section.md"), "utf8") };
+    // The same with no embedding model: entries are saved with no vector and found by their words.
+    case "product-words": {
+      const a = await systemArm("product", store);
+      const env = { ...a.env, BACKANT_MEMORY_OLLAMA_URL: "http://127.0.0.1:9" };
+      return { ...a, env, mcp: { "backant-memory": { ...a.mcp["backant-memory"], env } } };
+    }
     case "native-default": return { ...await systemArm("native", store), append: undefined };
     default: throw new Error(`unknown system ${name}`);
   }
@@ -568,7 +574,7 @@ async function cmdPasses() {
     // Fail loud: a system that saved nothing is the same as "none", and its rows
     // would look like a valid result.
     // Nobody tells product and native-default to save, so an empty store is a result there.
-    for (const s of systems.filter((x) => !["none", "code", "nudge", "product", "native-default"].includes(x))) for (let rep = 0; rep < reps; rep++) {
+    for (const s of systems.filter((x) => !["none", "code", "nudge", "product", "product-words", "native-default"].includes(x))) for (let rep = 0; rep < reps; rep++) {
       const n = await storeRows(join(storeRoot, s, String(rep)));
       process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
       if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);
