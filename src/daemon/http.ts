@@ -120,9 +120,10 @@ export async function startHttpDaemon(opts: DaemonOptions) {
       }
       res.writeHead(404).end();
     } catch (err) {
+      console.error("[backant-memory] request failed:", err);
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: String(err) }));
+        res.end(JSON.stringify({ error: "internal error, see the log of the service" }));
       } else {
         res.end();
       }

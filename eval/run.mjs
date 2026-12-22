@@ -449,10 +449,10 @@ async function systemArm(name, store) {
     // the next session gets at start.
     case "log": {
       const f = join(store, "answers.md");
-      const save = `${NODE} -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const j=JSON.parse(s);const m=j.last_assistant_message||"";if(m)require("fs").appendFileSync(${JSON.stringify(f)},"\\n## "+new Date().toISOString()+"\\n"+m+"\\n")})'`;
+      const save = `${NODE} -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const j=JSON.parse(s);const m=j.last_assistant_message||"";if(m)require("fs").appendFileSync(process.argv[1],"\\n## "+new Date().toISOString()+"\\n"+m+"\\n")})' ${JSON.stringify(f)}`;
       // Session start reads only a JSON systemMessage. Plain cat output is dropped.
       const show = EVAL_AGENT === "grok"
-        ? `${NODE} -e 'const fs=require("fs");const p=${JSON.stringify(f)};const t=fs.existsSync(p)?fs.readFileSync(p,"utf8"):"";if(t.trim())process.stdout.write(JSON.stringify({systemMessage:t}))'`
+        ? `${NODE} -e 'const fs=require("fs");const p=process.argv[1];const t=fs.existsSync(p)?fs.readFileSync(p,"utf8"):"";if(t.trim())process.stdout.write(JSON.stringify({systemMessage:t}))' ${JSON.stringify(f)}`
         : `cat ${JSON.stringify(f)} 2>/dev/null || true`;
       return { hooks: { SessionStart: [{ hooks: [{ type: "command", command: show }] }], Stop: [{ hooks: [{ type: "command", command: save }] }] }, mcp: {}, tools, env: NO_NATIVE, checkDaemon: false, append: "Notes from earlier sessions, if any, are in the session context. Use them before you search the code." };
     }

@@ -76,8 +76,8 @@ const LOCAL: RepoIdentity = {
 /** `host/path` of a remote on another host, the same for each clone; null for a path on this disk. */
 function remoteKey(url: string): string | null {
   // User name, token, port and query are not part of the identity.
-  const m = url.trim().replace(/[?#].*$/, "").match(/^(?:[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:@]+)(?::\d+)?\/|(?:[^@/:]+@)?([^/:@]{2,}):(?!\/\/))(.+)$/i);
-  const path = m?.[3].replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+  const m = url.trim().split(/[?#]/, 1)[0]!.match(/^(?:[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:@]+)(?::\d+)?\/|(?:[^@/:]+@)?([^/:@]{2,}):(?!\/\/))(.+)$/i);
+  const path = m?.[3].split("/").filter(Boolean).join("/").replace(/\.git$/, "");
   return path ? `${(m![1] ?? m![2]).toLowerCase()}/${path}` : null;
 }
 
