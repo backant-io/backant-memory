@@ -290,6 +290,16 @@ These runs used a text for the summary call that asks for 250 words. The product
 | 250 words | 59 to 60 | 7.5 | 955 | $0.036 |
 | the product text | 60 of 60 | 14.0 | 1858 | $0.047 |
 
+## For the cloud tracks: what changed on `hillclimb/main` (2026-12-22, evening)
+
+Rebase before the next edit. The tracks that started from `214a18a` work on old code.
+
+- `facts-not-in-code`: this is built. The prompt hook saves what the user types and the answers to questions of the agent (type `user_said`), and a later prompt gets them back in places of their own. Do not build a second one. In `claude -p` and `grok -p` it saves only with `BACKANT_MEMORY_SAID=all`; the arms of `eval/run.mjs` set this. Useful work: run `eval/tasks/facts.jsonl` with `none`, `product` and `log` on the grok runner.
+- `selection`: the weights and the limits were chosen with labelled rows for real prompts (see "Recall on real prompts"). A candidate must not find fewer of the necessary rows there. The code gate asks the embedding model.
+- `memory-adds`: the saved answers of the agent (`auto`) add nothing that we can prove, with two models now.
+- Open question of `grok-confirm`: why do `code` and `auto` take 30 to 39% more time with grok, when they take 20% less with Claude Code? Measure the time of the hook alone on that machine (no GPU: the embedding call can take its full second) and the time of the first token with a longer prompt.
+- `eval/tasks/public-test.jsonl` and `eval/tasks/facts-test.jsonl` are used. A new confirmation needs new repos.
+
 ## Open ideas
 
 - Short area map (2-4 files with roles), not a long file list.
