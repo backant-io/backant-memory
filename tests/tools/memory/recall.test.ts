@@ -47,6 +47,10 @@ describe("recall", () => {
     await writeStm({ db, embedder, input: { type: "observation", content: "The cookie gets a new signature after a key rotation, and old sessions stay valid while the fallback list has the old key.", sources: [] } });
     const r = await recall({ db, embedder, input: { cue: "How do I do it when the cookie is bad?", k: 2 } });
     expect(r[0].content).toContain("cookie");
+    // The same in German: "wie", "das" and "ist" are in each second row.
+    await writeStm({ db, embedder, input: { type: "observation", content: "Wie weiß ich, wann es Zeit ist, das zu tun? Was ist das und für wen?", sources: [] } });
+    const de = await recall({ db, embedder, input: { cue: "Wie mache ich das, wenn das Cookie kaputt ist?", k: 2 } });
+    expect(de[0].content).toContain("cookie");
     // A cue with only function words keeps its words, so the keyword part still works.
     const only = await recall({ db, embedder, input: { cue: "what is it for", k: 2 } });
     expect(only[0].content).toContain("What is it for");

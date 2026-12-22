@@ -164,6 +164,23 @@ describe("prefetch", () => {
     }
   });
 
+  it("gives a prompt in another language the same code", async () => {
+    // WHY: a word that is in no source file counted as evidence against the code, and in a German
+    // prompt this is almost each word. 1 of 36 German questions got code, against 36 of 36 in English.
+    for (const p of [
+      "Wie wird das Session-Cookie signiert, und was passiert mit dem alten Schlüssel, wenn ich SECRET_KEY ändere?",
+      "Comment est signé le cookie de session, et que devient l'ancienne clé quand je change SECRET_KEY ?",
+      "¿Cómo se firma la cookie de session y qué pasa con la clave antigua si cambio SECRET_KEY?",
+    ]) expect((await ask(p)).text, p).toContain("def sign_cookie(");
+    for (const p of ["Danke, das ist gut. Mach bitte weiter mit dem nächsten Punkt.", "Schreib den Text für den Kunden in einem freundlichen Ton", "Merci, continue avec le point suivant"]) expect((await ask(p)).text, p).toBe("");
+  });
+
+  it("trusts a name from the code more than the words around it", async () => {
+    // "pretty", "customers" and "nightly" are in no file: without the name they close the gate.
+    expect((await ask("Why does refund_invoice annoy customers with nightly pretty emails?")).ids).toContain("code:src/billing.py:refund_invoice");
+    expect((await ask("Why does the refund annoy customers with nightly pretty emails?")).text).toBe("");
+  });
+
   it("finds a new file that is not committed: that is where the work is", async () => {
     put("src/refund.py", "def refund_partial_amount(invoice, share):\n    return invoice.total * share\n");
     expect((await ask("How is the refund of a partial amount of an invoice computed?")).text).toContain("src/refund.py:1-2 refund_partial_amount");

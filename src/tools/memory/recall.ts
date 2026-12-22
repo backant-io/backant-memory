@@ -4,6 +4,7 @@ import { embeddingToJson } from "../../memory/embedding-util.js";
 import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/cache.js";
 import { isHostileRow } from "../../memory/neutralize.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
+import { ENGLISH, isEnglish, OTHER } from "../../memory/languages.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
 import { buildTraceResults, oldTracesStatement, traceInsertStatement } from "../../memory/recall-trace.js";
 
@@ -326,15 +327,11 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
 
 // In a small store a function word that occurs in few rows gets a high bm25 score,
 // so "how do I ... when" pulls up rows about a different subject.
-const STOP_WORDS = new Set(
-  ("a an and are as at be been but by can could did do does for from had has have how i if in into is it its " +
-    "me my no not of on or our should so than that the their then there these they this to was we were what " +
-    "when where which who why will with would you your").split(" ")
-);
-
 function ftsQuery(cue: string): string {
   const words = cue.split(/\s+/).filter(Boolean);
-  const content = words.filter((w) => !STOP_WORDS.has(w.toLowerCase().replace(/[?.,;:!()"']/g, "")));
+  const english = isEnglish(cue);
+  const frequent = (w: string) => ENGLISH.has(w) || (!english && OTHER.has(w));
+  const content = words.filter((w) => !frequent(w.toLowerCase().replace(/[?.,;:!()"']/g, "")));
   return (content.length ? content : words)
     .map((w) => w.replace(/["']/g, ""))
     .map((w) => `"${w}"`)
