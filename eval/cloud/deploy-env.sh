@@ -14,7 +14,7 @@ ident = f"GIT_USER_NAME={shlex.quote(name)} GIT_USER_EMAIL={shlex.quote(email)}"
 print(json.dumps({
     "name": "memory-hillclimb",
     "baseInstall": f"{ident} bash eval/cloud/install.sh base",
-    "install": "bash eval/cloud/install.sh deps",
+    "install": f"{ident} bash eval/cloud/install.sh deps",
     "start": "pgrep -x ollama >/dev/null || (ollama serve >/tmp/ollama.log 2>&1 &)",
     "disableAllMcpServers": True,
 }, indent=2))

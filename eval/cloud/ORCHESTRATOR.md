@@ -21,6 +21,13 @@ The harness drives `claude -p` (Claude Code) for each task and for the judge. We
 
 Spawn the track agents as Cursor-native agents with your own built-in agent spawning (Cursor cloud agents / subagents). Do NOT use eval/cloud/launch.sh or `grok cloud send` for this. One agent per track in eval/cloud/tracks.json except "integrator". Give each agent the text of eval/cloud/GOAL.md plus "Track id", "Your branch: hillclimb/<id>" and "Focus", and the fixed EVAL_AGENT, EVAL_MODEL, JUDGE_AGENT and JUDGE_MODEL. Use a Grok model (for example grok-4.7) for each agent. Keep a list of the agent ids in eval/results/LEADERBOARD.md.
 
+Start slowly. The account runs at most 20 machines. On 2026-12-12 twenty agents started together, stayed silent and stopped at the same minute with no result.
+- Start 4 agents. Start more only after each of these agents wrote its first result row.
+- An agent with no message for 10 minutes is dead. Write it down, stop it if you can, and give its track to a new agent.
+- If agents stop at the same time, a limit of the account is probable. Report it with the exact message and continue with fewer agents.
+
+Measure first, then invent. You run the baseline on your own machine: none and auto, folds A,B,C, 3 repetitions, DEV. Commit its table. Then give one agent to each branch that has a product change that nobody measured: relevance-gate, k-and-length, capture-dedupe, query-formulation, area-map, decay-forgetting, procedures, session-start, compaction, failures. Start a new idea only when these have numbers.
+
 # Step 2: the loop (every round, about every few hours)
 
 1. Watch: `grok cloud list`, `grok cloud get`, `grok cloud transcript`. Restart an agent that stopped, failed its environment, or broke a hard rule; tell it what went wrong.
@@ -35,10 +42,10 @@ Spawn the track agents as Cursor-native agents with your own built-in agent spaw
 # Hard rules (for you and every track)
 
 1. Public repo: commit only public material. No private code or data, no secrets or API keys, no personal memory stores or transcripts.
-2. Commits: a plain message that says what changed. No "Co-authored-by", no mention of AI, Grok, Claude or Cursor. Do not change the git author.
+2. The owner is the author of every commit. Some agents committed as "Cursor Agent": this is not permitted. A hook now refuses such commits (eval/cloud/install.sh identity). Before a push run `git log --format='%an %cn' origin/hillclimb/main..HEAD | sort -u`: it must show only the owner. Merge with git on your machine, never with the merge button or the API of GitHub, because the author is then a bot. Commits: a plain message that says what changed. No "Co-authored-by", no mention of AI, Grok, Claude or Cursor. Do not change the git author.
 3. Never edit eval/tasks/*, the judge prompt or the scoring to make a result look better. A defect goes in its own commit that changes nothing else, with the reason.
 4. TEST only for confirmation, only by you.
-5. No force-push to a branch that is not yours. Never delete branches. Never merge to main yourself: open the PR.
+5. No pull request without a measured number: a round with no number is only a results file on the branch. No force-push to a branch that is not yours. Never delete branches. Never merge to main yourself: open the PR.
 6. Fail loud: a failed run, a missing number or a broken environment goes in the leaderboard as it is.
 7. Be skeptical: a single run decides nothing (baseline totals move about 10% between runs); a held-out test of real later questions showed only about -14%.
 

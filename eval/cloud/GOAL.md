@@ -31,7 +31,7 @@ Statistics: 3 reps minimum. Give the paired ratio per task, geometric mean and a
 # Hard rules
 
 1. Public repo. Commit only public material. Never add private code, private data, secrets, API keys, personal memory stores or transcripts.
-2. Commits: plain message that says what changed. No "Co-authored-by", no mention of AI, Claude, Grok or Cursor. The git author is already set; do not change it.
+2. Commits: plain message that says what changed. No "Co-authored-by", no mention of AI, Claude, Grok or Cursor. The owner is the author of every commit: run `bash eval/cloud/install.sh identity` first if `git var GIT_AUTHOR_IDENT` shows another name. Open no pull request for a round that has no measured number.
 3. Never edit eval/tasks/*, the judge prompt or the scoring to improve your own numbers. If you find a defect in them, report it in your results file and to the integrator branch as a separate commit that changes nothing else.
 4. Never run TEST to choose a variant (only the integrator, for confirmation).
 5. Keep changes small and in your track. Read before you write; match the code style; tests must pass (npm test) before you push.
