@@ -154,7 +154,7 @@ What you tell your agent is stored in the same SQLite file on your machine as ev
 ## What install wires up
 
 1. On macOS an always-on service under launchd (`io.backant.memory` on `127.0.0.1:41414`) with a `0600` bearer token file. It keeps Ollama and its model there, answers the hooks on the warm path and serves MCP over HTTP for other agents. It survives sleep, crashes and reboot, and after a reboot `backant-memory status` already reports `service: running; http: healthy`.
-2. The `backant-memory` MCP server in `~/.claude.json` over stdio. Claude Code loads one of its nine tools when a session needs it, and all other sessions stay 2,000 tokens smaller in every model call.
+2. The `backant-memory` MCP server in `~/.claude.json` over stdio. `memory_write` and `memory_recall` are there in every session, and Claude Code loads the other seven tools when a session needs one, which keeps every model call 1,600 tokens smaller.
 3. A managed block in `~/.claude/CLAUDE.md` between `backant-memory:start` and `backant-memory:end` markers. Everything outside the markers stays yours.
 4. The skill at `~/.claude/skills/backant-memory/SKILL.md`.
 5. The hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, PreToolUse on the Agent tool (a subagent gets the recall and the code for its own prompt), PostToolUse on AskUserQuestion (your answers are saved), PreCompact and SessionEnd. Run `install` again after an update: it adds new hooks and replaces the entries of an older path.

@@ -49,8 +49,8 @@ describe("runInstall", () => {
     expect(entry.command.endsWith("bin/backant-memory.js")).toBe(true);
     expect(entry.command).toBe(binPath);
     expect(entry.args).toEqual(["serve"]);
-    // WHY: with alwaysLoad the definitions of the nine tools are in each model call (2,000 tokens, 10%
-    // of a short session), and in 6 of 10 real sessions no memory tool is used.
+    // WHY: with alwaysLoad the definitions of all nine tools are in each model call (2,171 tokens, 10%
+    // of a short session). The server names the two that a session needs often.
     expect(entry.alwaysLoad).toBeUndefined();
     const claudeMd = readFileSync(join(root, ".claude/CLAUDE.md"), "utf8");
     expect(claudeMd).toContain("backant-memory:start");

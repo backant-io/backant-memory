@@ -116,6 +116,16 @@ Runner: `EVAL_AGENT=claude`, `EVAL_MODEL=sonnet`, judge sonnet. Not comparable t
 
 What makes the difference: a turn sends the full context again, and the hook removes about half of the turns. It adds the current code of up to 8 functions to the prompt (two git calls and BM25, no model, no index).
 
+The complete product (hooks, the nine tools and the text in CLAUDE.md), on the 54 public questions (DEV and TEST), 2 repetitions, 324 runs, no failed run, build `cc97dc1`:
+
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | cost of the first repetition | correct |
+|---|---|---|---|---|---|---|---|
+| `none` | 86.2K | | 5.9 | 17.1 s | $0.081 | | 51/108 |
+| `code`: the prompt hook only | -34% [-41, -26] | -42% / -32% / -26% | -49% [-54, -44] | -21% [-25, -17] | -28% [-34, -21] | -19% [-26, -13] | 58/108 |
+| `product` | -30% [-36, -23] | -41% / -26% / -20% | -49% [-54, -43] | -22% [-26, -17] | -24% [-30, -17] | -16% [-22, -10] | 54/108 |
+
+The tools and the text cost 4% of the tokens in these short sessions (`product` against `code` +6% [-1, +14]). This arm loads a tool only when the agent asks for it (ToolSearch, the standard of Claude Code). Up to this build `install` set `alwaysLoad`, which this arm did not have: the definitions of the nine tools add 2,027 tokens to each model call (first call of an empty session: 19,883 tokens with no server, 20,027 with tools on request, 22,054 with `alwaysLoad`). In 60 days of one developer (69 sessions, 3,118 subagents) the definitions in each call cost 0.46% and 1.17% of all input tokens, tools on request 0.17% and 0.91%. So `install` does not set it now. The server names the two tools that a session needs often, `memory_write` and `memory_recall`: with them the first call has 20,413 tokens, and a save needs no extra turn to load the tool. In the second repetition the prompt cache of the server has the same question already, so the first repetition is the true cost of a new question. The TEST part was used before, so this is no new confirmation.
+
 Control: only the last sentence of the hook text ("open all the places together in one message, then answer"), with no code, gives -10% [-17, -4] tokens and 40/72 correct. So the code gives most of the gain.
 
 Repos that were not used for tuning: 24 questions about two private repos (870 and 1,200 files), 2 repetitions, 144 runs, no failed run.

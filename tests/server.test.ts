@@ -60,7 +60,10 @@ describe("buildMemoryServer tool profiles", () => {
     await Promise.all([s.createMcpServer().connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(9);
-    expect(JSON.stringify(tools).length).toBeLessThan(4500);
+    expect(JSON.stringify(tools.map(({ _meta, ...t }) => t)).length).toBeLessThan(4500);
+    // WHY: Claude Code puts only these in each model call (530 tokens, all nine: 2,171). With none
+    // loaded, each session that saves or searches needs one more turn to load the tool first.
+    expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["memory_recall", "memory_write"]);
   });
 
   it("has no kairos-cycle wording in tool descriptions", async () => {

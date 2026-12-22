@@ -42,6 +42,12 @@ import {
 } from "./tools/index.js";
 import { UNTRACKED_CYCLE_ID } from "./memory/constants.js";
 
+/**
+ * Claude Code has these two in each model call, and it loads the other seven when a session needs one.
+ * All nine are 2,000 tokens for each call, 10% of a short session. With none, a save costs one more turn.
+ */
+const ALWAYS_LOADED = new Set(["memory_write", "memory_recall"]);
+
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string };
@@ -387,7 +393,7 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
       { capabilities: { tools: {} } }
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+      tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(ALWAYS_LOADED.has(t.name) && { _meta: { "anthropic/alwaysLoad": true } }) })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const tool = tools.find((t) => t.name === req.params.name);
