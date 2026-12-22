@@ -84,7 +84,8 @@ export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
 /** A sentence that the user says in each session is one row, with the time of the last one. */
 export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit"): Promise<{ id: string; isNew: boolean }> {
   const same = await db.get<{ id: string }>("SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ? AND valid_to IS NULL", [db.repo, text]);
-  if (!same) return { id: (await writeStm({ db, embedder, input: { type: "user_said", content: text, sources: [source] }, now })).id, isNew: true };
+  // "retained": the sweep of an older version (backant-kairos has one) deletes no row with this tag.
+  if (!same) return { id: (await writeStm({ db, embedder, input: { type: "user_said", content: text, sources: [source, "retained"] }, now })).id, isNew: true };
   const at = now().toISOString();
   await db.run("UPDATE memory SET created = MAX(created, ?), last_reinforced = MAX(last_reinforced, ?) WHERE id = ?", [at, at, same.id]);
   return { id: same.id, isNew: false };

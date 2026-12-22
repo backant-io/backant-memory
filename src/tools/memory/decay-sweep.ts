@@ -52,7 +52,8 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     }
   }
 
-  // Decay all STM except active-epic episodes; decay all LTM except active task_state.
+  // Decay all STM except active-epic episodes and the words of the user: a rule stays
+  // a rule until the user says something else. Decay all LTM except active task_state.
   const allStm = await deps.db.all<{ id: string; type: string; content: string }>(
     "SELECT id, type, content FROM memory WHERE tier = 'stm'"
   );
@@ -74,9 +75,9 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     const ph = stmExempt.map((_, i) => `@e${i}`).join(",");
     const params: Record<string, string | number> = { f: stmFactor };
     stmExempt.forEach((id, i) => (params[`e${i}`] = id));
-    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND id NOT IN (${ph})`, params);
+    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND type <> 'user_said' AND id NOT IN (${ph})`, params);
   } else {
-    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm'", [stmFactor]);
+    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm' AND type <> 'user_said'", [stmFactor]);
   }
 
   const tsExempt = Array.from(activeTaskStateIds);

@@ -52,7 +52,7 @@ Repos without a github.com origin share one local file, `ns-__local__.db`, and e
 
 ### Two tiers
 
-- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced.
+- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced. What you said yourself keeps its full weight and stays until you `forget` it.
 - **Long-term (ltm)** is for verified, durable knowledge: a decision and why, a gotcha, a command that proved to work, a convention the team agreed on. Writing it requires a reason, it decays slowly (0.98) and it stays. An ltm id looks like `ltm_owner-repo_lesson_003` and every revision is kept in history.
 
 ### Episodes
