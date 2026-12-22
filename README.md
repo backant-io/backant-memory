@@ -67,7 +67,7 @@ Recall is hybrid: the cue goes through BM25 full-text search and a cosine search
 0.3 · bm25 + 1.2 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
 ```
 
-A prompt gets up to 4 entries your agent wrote and up to 4 things you said, and everything below a minimum score stays out.
+A prompt gets up to 4 entries your agent wrote and up to 6 things you said, and everything below a minimum score stays out.
 
 Recency decays over 30 days and the citation term is capped at 5. Results are cached per cue until the store changes and every recall writes a trace, so you can see later why a hit ranked where it did. Hits carry `created` and `last_reinforced` so a months-old note reads as months old.
 

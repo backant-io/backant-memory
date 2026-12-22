@@ -13,14 +13,15 @@ const MAX_HEADLESS_CHARS = 1000;
 const MIN_WORDS = 5;
 const MIN_WORDS_NO_RULE = 12;
 
-const MAX_SAID = 4;
+const MAX_SAID = 6;
 /**
- * The lowest score that a prompt shows, for rows of the agent and for words of the user. Measured
- * with labelled rows of 438 real prompts: the limits remove a quarter of the rows, and with them 2 of
- * 107 and 0 of 80 rows that the agent had to know. Another embedding model has other numbers.
+ * The lowest score that a prompt shows, for rows of the agent and for words of the user. Measured on
+ * labelled rows of real prompts and on eval/tasks/facts.jsonl. A row of the agent is about one thing:
+ * it scores high, and it is long. A message of the user is short and can be about many things: 14 of
+ * 36 facts that a question needed scored between 0.5 and 0.75. Another embedding model has other numbers.
  */
 const MIN_SCORE = 0.7;
-const MIN_SCORE_SAID = 0.75;
+const MIN_SCORE_SAID = 0.5;
 /** They come at session start, and a prompt never shows them. */
 const NOT_FOR_PROMPTS = ["user_said", "session_summary", "handoff_brief", "task_state"];
 

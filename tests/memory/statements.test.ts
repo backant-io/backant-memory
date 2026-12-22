@@ -93,7 +93,7 @@ describe("recallForPrompt", () => {
   it("gives the words of the user their own places: they do not push out what the agent verified", async () => {
     const db = await store();
     const types = (await recallForPrompt({ db, embedder, input: { cue, k: 4 } })).map((h) => h.type);
-    expect(types).toEqual([...Array(4).fill("observation"), ...Array(4).fill("user_said")]);
+    expect(types).toEqual([...Array(4).fill("observation"), ...Array(6).fill("user_said")]);
     await db.close();
   });
 
