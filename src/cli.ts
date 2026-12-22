@@ -100,6 +100,22 @@ program.command("install")
       : `embeddings: NOT ready. ${reason}\nThe memory works without them, but it finds entries by their words only, not by their meaning. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
   });
 
+program.command("backfill")
+  .description("save what you told Claude Code in the sessions on this disk: decisions, rules, facts, answers to its questions")
+  .option("--days <n>", "how far back", "30")
+  .option("--write", "save them; without this option it only counts")
+  .action(async (opts) => {
+    const days = Number(opts.days);
+    if (!(days > 0)) throw new Error(`--days must be a number above 0 (got ${opts.days})`);
+    const { backfill } = await import("./backfill.js");
+    const r = await backfill({ days, write: !!opts.write });
+    const repos = Object.entries(r.repos).sort((a, b) => b[1].found - a[1].found);
+    for (const [repo, n] of repos) console.log(`${String(opts.write ? n.saved : n.found).padStart(6)}  ${repo}`);
+    const sum = (k: "found" | "saved") => repos.reduce((a, [, n]) => a + n[k], 0);
+    if (r.gone) console.log(`${String(r.gone).padStart(6)}  in folders that are not there now (left out)`);
+    console.log(opts.write ? `saved ${sum("saved")} of ${sum("found")} messages; the others were there already` : `${sum("found")} messages in ${r.sessions} sessions. Nothing was saved: use --write to save them`);
+  });
+
 program.command("uninstall").action(async () => {
   await runUninstall();
   console.log("uninstalled");

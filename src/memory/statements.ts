@@ -4,7 +4,8 @@ import type { Embedder } from "../ollama/embeddings.js";
 import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import type { MemoryDb } from "./libsql-db.js";
-import { noTags } from "./neutralize.js";
+import { isAgentOrder, noTags } from "./neutralize.js";
+import { redact } from "./redact.js";
 
 const MAX_CHARS = 1200;
 /** A longer prompt in a session with no person comes from a program. */
@@ -44,21 +45,24 @@ export function lastingStatement(prompt: string, headless = false): string | nul
     const words = s.split(/\s+/).length;
     return !s.endsWith("?") && (words >= MIN_WORDS_NO_RULE || (words >= MIN_WORDS && RULE.test(s)));
   });
-  if (!lasting.length) return null;
+  // A text that the user pasted can hold an order for an agent. It must not come back as a rule of the user.
+  if (!lasting.length || isAgentOrder(prompt)) return null;
   const text = all.join(" ");
   return text.length <= MAX_CHARS ? text : cut(lasting.join(" "), MAX_CHARS);
 }
 
 /**
  * The answers of the user to questions of the agent (AskUserQuestion). Each is a decision, and its
- * question tells about what. In two months one developer gave 429 of them.
+ * question tells about what. In two months one developer gave 429 of them. The agent wrote the
+ * question and can quote strange text in it. Redacted before the cut: a cut key has no known shape.
  */
 export function answersOf(response: unknown): string[] {
   const { answers, annotations } = (response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, { notes?: unknown }> };
   return Object.entries(answers ?? {}).flatMap(([question, answer]) => {
     if (typeof answer !== "string" || !answer.trim()) return [];
     const notes = annotations?.[question]?.notes;
-    return [cut(noTags(`Question of the agent: ${question} Answer: ${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`), MAX_CHARS)];
+    const text = `Question of the agent: ${question} Answer: ${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`;
+    return isAgentOrder(text) ? [] : [cut(redact(noTags(text)), MAX_CHARS)];
   });
 }
 
@@ -78,9 +82,10 @@ export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
 }
 
 /** A sentence that the user says in each session is one row, with the time of the last one. */
-export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit"): Promise<{ id: string }> {
+export async function saveStatement(db: MemoryDb, embedder: Embedder, text: string, now = () => new Date(), source = "hook:UserPromptSubmit"): Promise<{ id: string; isNew: boolean }> {
   const same = await db.get<{ id: string }>("SELECT id FROM memory WHERE repo = ? AND type = 'user_said' AND content = ? AND valid_to IS NULL", [db.repo, text]);
-  if (!same) return writeStm({ db, embedder, input: { type: "user_said", content: text, sources: [source] }, now });
-  await db.run("UPDATE memory SET created = ?, last_reinforced = ? WHERE id = ?", [now().toISOString(), now().toISOString(), same.id]);
-  return same;
+  if (!same) return { id: (await writeStm({ db, embedder, input: { type: "user_said", content: text, sources: [source] }, now })).id, isNew: true };
+  const at = now().toISOString();
+  await db.run("UPDATE memory SET created = MAX(created, ?), last_reinforced = MAX(last_reinforced, ?) WHERE id = ?", [at, at, same.id]);
+  return { id: same.id, isNew: false };
 }

@@ -31,5 +31,5 @@ export function isAgentOrder(s: string): boolean {
 
 /** A row that a hook wrote from the text of a session (an answer, a summary) and that holds such an order. The row can be older than the check at the write. */
 export function isHostileRow(row: { content: string; sources: string | string[] }): boolean {
-  return /capture:stop|hook:(?:PreCompact|SessionEnd)/.test(String(row.sources)) && isAgentOrder(row.content);
+  return /capture:stop|hook:/.test(String(row.sources)) && isAgentOrder(row.content);
 }

@@ -10,7 +10,7 @@ import { FAIL_FAST } from "../memory/libsql-db.js";
 import { redact } from "../memory/redact.js";
 import type { RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
-import { neutralize } from "../memory/neutralize.js";
+import { neutralize, noTags } from "../memory/neutralize.js";
 import { answersOf, lastingStatement, recallForPrompt, saveStatement } from "../memory/statements.js";
 import { compare, findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, pauseIfSlow, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
@@ -99,7 +99,7 @@ function renderContent(h: RecallHit): string {
     } catch { /* fall through to raw */ }
   }
   // Clean a captured row again: an older version, or a different program, can be its writer.
-  const text = h.sources?.includes("capture:stop") ? neutralize(h.content) : h.content.replace(/\s+/g, " ");
+  const text = h.sources?.includes("capture:stop") ? neutralize(h.content) : h.type === "user_said" ? noTags(h.content) : h.content.replace(/\s+/g, " ");
   return clip(text, MAX_CONTENT_CHARS);
 }
 
@@ -290,7 +290,7 @@ if (isHookEntry("prompt-recall")) {
       const input = JSON.parse((await readStdin()) || "{}") as HookInput;
       const saves = process.env.BACKANT_MEMORY_SAID !== "off";
       if (input.hook_event_name === "PostToolUse") {
-        const texts = saves ? answersOf(input.tool_response).map(redact) : [];
+        const texts = saves ? answersOf(input.tool_response) : [];
         if (texts.length) said = { cwd: input.cwd ?? process.cwd(), sessionId: input.session_id ?? "unknown", texts, event: "AskUserQuestion" };
         save();
         process.exit(0);

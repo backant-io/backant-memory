@@ -44,7 +44,8 @@ export async function buildMemoryContext(opts: {
   const kairosHome = opts.kairosHome ?? join(homedir(), ".claude/kairos");
   const token = opts.token ?? loadCredentials()?.access_token ?? null;
 
-  if (identity.isLocalOnly) {
+  // With forceLocal each store is local, so there is nothing to warn about.
+  if (identity.isLocalOnly && !opts.forceLocal) {
     process.stderr.write(
       "[kairos] WARNING: no github.com origin for this workspace — memory is LOCAL-ONLY " +
         "(not cross-device, not provisioned). Add an 'origin' remote to enable shared memory.\n"
