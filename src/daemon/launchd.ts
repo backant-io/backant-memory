@@ -142,6 +142,9 @@ export function shouldRewritePlist(o: {
   return o.plistProgramPath !== undefined && isInsidePrefix(o.installPrefix, o.plistProgramPath);
 }
 
+/** The service is launchd only. On another system the hooks open the store themselves. */
+export const hasLaunchd = process.platform === "darwin";
+
 function uid(): number { return process.getuid ? process.getuid() : 501; }
 
 export async function installService(

@@ -18,7 +18,7 @@ backant-memory install
 
 Open Claude Code in any git repository and the memory tools are there. `install` is safe to run again and running it again repairs whatever drifted.
 
-You need Node 20 or newer and Ollama, which computes the embeddings on your machine. If Ollama already runs it is used as it is, and otherwise `install` starts it in Docker for you. When Ollama is down your agent still finds memories by their words. The always-on service uses launchd, so it is macOS for now, and the per-session server runs on any platform (see [Other agents](#other-agents)).
+You need Node 20 or newer and Ollama, which computes the embeddings on your machine. If Ollama already runs it is used as it is, and otherwise `install` starts it in Docker for you. The first `install` also downloads the embedding model (about 640 MB). When Ollama is down your agent still finds memories by their words. On macOS an always-on service keeps the recall fast, and on Linux `install` sets up the same hooks and tools and each hook opens the store itself. For other agents see [Other agents](#other-agents).
 
 ## What happens in a session
 
@@ -128,8 +128,8 @@ The code that the prompt hook adds comes from source files that git tracks or wo
 | Command | What it does |
 |---|---|
 | `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more, and at least two times the fixed part of your sessions, see `doctor`; 250000 is the best in money) sets `autoCompactWindow` in `~/.claude/settings.json` |
-| `backant-memory status` | launchd state and `/healthz` in one line |
-| `backant-memory doctor` | every install check, pass or fail per item, and the fixed context of your newest sessions (first call, tools) against `autoCompactWindow`; `--verify-restart` kills the daemon and proves launchd brings it back |
+| `backant-memory status` | launchd state and `/healthz` in one line (macOS) |
+| `backant-memory doctor` | every install check, pass or fail per item, with Ollama and the embedding model, and the fixed context of your newest sessions (first call, tools) against `autoCompactWindow`; `--verify-restart` kills the daemon and proves launchd brings it back |
 | `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns, tokens of the automatic recall and how many cited files were then opened |
 | `backant-memory print-config` | config snippets for other MCP clients |
 | `backant-memory serve` | the MCP server; `--stdio` (default) or `--http` |
@@ -139,7 +139,7 @@ The code that the prompt hook adds comes from source files that git tracks or wo
 
 ## What install wires up
 
-1. An always-on service under launchd (`io.backant.memory` on `127.0.0.1:41414`) with a `0600` bearer token file. It keeps Ollama warm, answers the hooks on the warm path and serves MCP over HTTP for other agents. It survives sleep, crashes and reboot, and after a reboot `backant-memory status` already reports `service: running; http: healthy`.
+1. On macOS an always-on service under launchd (`io.backant.memory` on `127.0.0.1:41414`) with a `0600` bearer token file. It keeps Ollama and its model there, answers the hooks on the warm path and serves MCP over HTTP for other agents. It survives sleep, crashes and reboot, and after a reboot `backant-memory status` already reports `service: running; http: healthy`.
 2. The `backant-memory` MCP server in `~/.claude.json` over stdio with `alwaysLoad: true`, so every session has the tools loaded from the first turn.
 3. A managed block in `~/.claude/CLAUDE.md` between `backant-memory:start` and `backant-memory:end` markers. Everything outside the markers stays yours.
 4. The skill at `~/.claude/skills/backant-memory/SKILL.md`.

@@ -2,8 +2,9 @@ import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defaultHome, resolvePaths } from "./paths.js";
-import { serviceStatus, plistPath, parsePlistSettings } from "./daemon/launchd.js";
+import { hasLaunchd, serviceStatus, plistPath, parsePlistSettings } from "./daemon/launchd.js";
 import { siblingIsHealthy } from "./daemon/supervisor.js";
+import { OllamaClient } from "./ollama/client.js";
 import { HOOKS } from "./install/installer.js";
 import { commandsOf } from "./install/hook-registration.js";
 import { SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
@@ -40,14 +41,20 @@ async function hiddenRows(dbDir: string): Promise<string[]> {
 export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise<number> {
   const paths = resolvePaths();
   const checks: Array<[string, boolean | string]> = [];
-  checks.push(["launchd service", await serviceStatus()]);
-  checks.push(["plist present", existsSync(plistPath())]);
+  // Without these nothing can be saved, and recall has only the words.
+  const models = await new OllamaClient({ baseUrl: paths.ollamaUrl }).listModels().catch(() => null);
+  checks.push([`ollama at ${paths.ollamaUrl}`, models !== null]);
+  checks.push([`embedding model ${paths.embeddingModel}${models?.includes(paths.embeddingModel) ? "" : " ('backant-memory install' downloads it)"}`, !!models?.includes(paths.embeddingModel)]);
+  if (hasLaunchd) {
+    checks.push(["launchd service", await serviceStatus()]);
+    checks.push(["plist present", existsSync(plistPath())]);
+  }
   if (existsSync(plistPath())) {
     const home = parsePlistSettings(readFileSync(plistPath(), "utf8")).home ?? defaultHome();
     checks.push([`service data home ${home}`, home === resolve(paths.home)]);
   }
   const healthy = await siblingIsHealthy(paths.port);
-  checks.push([`http healthz :${paths.port}`, healthy]);
+  if (hasLaunchd) checks.push([`http healthz :${paths.port}`, healthy]);
   checks.push(["token file 0600", existsSync(paths.tokenPath) && (statSync(paths.tokenPath).mode & 0o777) === 0o600]);
   const cj = join(homedir(), ".claude.json");
   const mcpEntry = existsSync(cj) ? (JSON.parse(readFileSync(cj, "utf8")).mcpServers ?? {})["backant-memory"] : undefined;

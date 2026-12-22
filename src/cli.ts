@@ -6,7 +6,8 @@ import { buildMemoryServer } from "./server.js";
 import { buildMemoryContext } from "./memory/context.js";
 import { startHttpDaemon } from "./daemon/http.js";
 import { startSupervisor, siblingIsHealthy } from "./daemon/supervisor.js";
-import { serviceStatus } from "./daemon/launchd.js";
+import { ensureEmbeddings } from "./ollama/health.js";
+import { hasLaunchd, serviceStatus } from "./daemon/launchd.js";
 import { runInstall, runUninstall, defaultBinPath } from "./install/installer.js";
 import { ensureToken } from "./daemon/token.js";
 
@@ -47,7 +48,7 @@ program.command("serve")
       }
       const token = ensureToken(paths.tokenPath);
       await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel, kairosHome: paths.home });
-      startSupervisor();
+      startSupervisor({ ensure: () => ensureEmbeddings({ url: paths.ollamaUrl, model: paths.embeddingModel }) });
       process.stderr.write(`backant-memory ${pkg.version} listening on 127.0.0.1:${port}\n`);
     } else {
       // stdio for Claude Code: resolve the repo-scoped store for THIS session's
@@ -89,7 +90,14 @@ program.command("install")
   .option("--compact-window <tokens>", "set Claude Code autoCompactWindow: compact early, memory refills (250000 is the best in money: -27% tokens, -5% money against 500000 in a replay of real sessions)")
   .action(async (opts) => {
     const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined, compactWindow: opts.compactWindow ? Number(opts.compactWindow) : undefined });
-    console.log(`installed: MCP at ${r.url}; run 'backant-memory status' to verify`);
+    console.log(hasLaunchd
+      ? `installed: MCP at ${r.url}; run 'backant-memory status' to verify`
+      : "installed: hooks, skill and MCP server. The always-on service is macOS only, so on this system each hook opens the store itself");
+    const { ollamaUrl: url, embeddingModel: model } = resolvePaths();
+    const { status, reason } = await ensureEmbeddings({ url, model, log: console.log });
+    console.log(status === "already_running" || status === "started"
+      ? `embeddings: ready (${model} at ${url})`
+      : `embeddings: NOT ready. ${reason}\nThe code in the prompt and the search by words work without them, but nothing new can be saved. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
   });
 
 program.command("uninstall").action(async () => {
@@ -99,6 +107,7 @@ program.command("uninstall").action(async () => {
 
 program.command("status").action(async () => {
   const paths = resolvePaths();
+  if (!hasLaunchd) { console.log("the always-on service is macOS only; 'backant-memory doctor' checks the rest"); return; }
   const svc = await serviceStatus();
   const health = await siblingIsHealthy(paths.port);
   console.log(`service: ${svc}; http: ${health ? "healthy" : "unreachable"} (127.0.0.1:${paths.port})`);

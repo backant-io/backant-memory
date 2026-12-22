@@ -8,6 +8,16 @@ import { parsePlistSettings } from "../src/daemon/launchd.js";
 import { hookChecks } from "../src/doctor.js";
 
 describe("runInstall", () => {
+  // On a Mac this call would change the real service.
+  it.skipIf(process.platform === "darwin")("registers the hooks on a system with no launchd", async () => {
+    // WHY: 0.4.1 stopped at launchctl, so a Linux user got no hook and no MCP server.
+    const root = mkdtempSync(join(tmpdir(), "inst-"));
+    await runInstall({ home: join(root, "h"), claudeDir: join(root, ".claude"), claudeJsonPath: join(root, ".claude.json"), launchAgentsDir: join(root, "LaunchAgents"), assetDir: join(process.cwd(), "assets") });
+    const { hooks } = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8"));
+    for (const { event, file } of HOOKS) expect(commandsOf(hooks, event).filter((c) => c.includes(`${file}.js`)), event).toHaveLength(1);
+    expect(existsSync(join(root, "LaunchAgents"))).toBe(false);
+  });
+
   it("wires token, plist, mcp registration, CLAUDE.md, skill, hook — idempotently", async () => {
     const root = mkdtempSync(join(tmpdir(), "inst-"));
     const exec = vi.fn(async () => ({ stdout: "", code: 0 }));

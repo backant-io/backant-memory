@@ -11,6 +11,18 @@ describe("siblingIsHealthy", () => {
 });
 
 describe("startSupervisor", () => {
+  it("does not start a second download while the first one runs", async () => {
+    vi.useFakeTimers();
+    const ensure = vi.fn(() => new Promise<any>((r) => setTimeout(() => r({ status: "already_running" }), 3500)));
+    const sup = startSupervisor({ intervalMs: 1000, ensure, log: () => {} });
+    await vi.advanceTimersByTimeAsync(4400);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ensure).toHaveBeenCalledTimes(2);
+    sup.stop();
+    vi.useRealTimers();
+  });
+
   it("calls ensure on interval and logs transitions only", async () => {
     vi.useFakeTimers();
     const statuses = ["already_running", "already_running", "failed", "already_running"];

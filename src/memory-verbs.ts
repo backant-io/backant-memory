@@ -38,7 +38,7 @@ export interface CliStore {
  */
 function embedderThatSaysWhereItFailed(inner: Embedder, url: string, model: string): Embedder {
   const say = (err: unknown) =>
-    new Error(`embedding model unreachable: ${model} at ${url} (${(err as Error).message}); is ollama running?`);
+    new Error(`embedding model unreachable: ${model} at ${url} (${(err as Error).message}); 'backant-memory doctor' shows what is missing`);
   return {
     async embed(text: string) {
       try { return await inner.embed(text); } catch (err) { throw say(err); }
