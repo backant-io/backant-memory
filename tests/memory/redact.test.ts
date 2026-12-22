@@ -157,6 +157,7 @@ describe("redactSpoken", () => {
       expect(redactSpoken(s), s).not.toMatch(/S3cret|Geheim|8f14e45|9b1deb4d/);
     }
     expect(redactSpoken("Log in as admin with the password S3cret!Pass99. We deploy on Thursday.")).toBe("Log in as admin with the password [redacted]. We deploy on Thursday.");
+    expect(redactSpoken("Here is the password for staging. S3cret!Pass99")).toBe("Here is the password for staging. [redacted]");
   });
 
   it("keeps the facts about logins and keys", () => {

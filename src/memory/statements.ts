@@ -10,8 +10,8 @@ import { redactSpoken } from "./redact.js";
 
 /** A prompt shows not more of a row than this. */
 const MAX_CHARS = 900;
-/** The search for tags is slow in a text with thousands of them. */
-const MAX_READ = 50_000;
+/** Nobody types more than this. The search for tags is slow in a text with thousands of them. */
+const MAX_TYPED = 50_000;
 const MIN_WORDS = 5;
 const MIN_WORDS_NO_RULE = 12;
 /** "Always use pnpm." */
@@ -34,8 +34,8 @@ const RULE = /\b(?:should(?:n'?t)?|must|needs? to|ha(?:s|ve) to|always|never|onl
 
 const ALWAYS = /\b(?:always|never|immer|nie|niemals)\b/i;
 
-/** A text that the user pasted. Its end tag has the id too: `</pasted_content id="2984">`. */
-const PASTED = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)/gi;
+/** A text that the user pasted. The end tag has the id too, `</pasted_content id="2984">`: the pasted text can hold an end tag, but not with this id. */
+const PASTED = /<pasted_content\b(\sid="[^"]*")?[^>]*>[\s\S]*?(?:<\/pasted_content\1\s*>|$)/gi;
 /** Code, tags and what stands in them (a report of the client) are not words of the user. */
 const NOT_OWN = /```[\s\S]*?(?:```|$)|<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\b[^>]*>/gi;
 /** Chinese, Japanese and Thai have no spaces between words. */
@@ -50,7 +50,9 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
  * and takes 54% of all prompts. The others cost little: a row shows only next to a similar prompt.
  */
 export function lastingStatement(prompt: string): string | null {
-  const own = redactSpoken(cut(prompt.replace(PASTED, " "), MAX_READ).replace(NOT_OWN, " "));
+  const typed = prompt.replace(PASTED, " ");
+  if (typed.length > MAX_TYPED) return null;
+  const own = redactSpoken(typed.replace(NOT_OWN, " "));
   const all = own.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/).map((s) => s.trim()).filter(Boolean);
   const lasting = all.filter((s) => {
     if (/[?？]$/.test(s)) return false;
@@ -58,7 +60,7 @@ export function lastingStatement(prompt: string): string | null {
     return words >= (RULE.test(s) ? (ALWAYS.test(s) ? MIN_WORDS_ALWAYS : MIN_WORDS) : MIN_WORDS_NO_RULE);
   });
   // A text that the user pasted can hold an order for an agent. It must not come back as a rule of the user.
-  if (!lasting.length || isAgentOrder(own)) return null;
+  if (!lasting.length || isAgentOrder(own, true)) return null;
   const text = all.join(" ");
   if (text.length <= MAX_CHARS) return text;
   // The rules first: the rule can be the last sentence of a long text.
@@ -71,13 +73,16 @@ export function lastingStatement(prompt: string): string | null {
  * question and can quote strange text in it. Redacted before the cut: a cut key has no known shape.
  */
 export function answersOf(response: unknown): string[] {
-  const { answers, annotations } = (response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, { notes?: unknown }> };
+  const { answers, annotations, questions } = (response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, { notes?: unknown }>; questions?: { question?: string; options?: { label?: string }[] }[] };
   return Object.entries(answers ?? {}).flatMap(([question, answer]) => {
     if (typeof answer !== "string" || !answer.trim()) return [];
     const notes = annotations?.[question]?.notes;
-    const [asked, told] = [question, `${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`].map((s) => redactSpoken(noTags(s)));
+    const asked = redactSpoken(noTags(question));
+    // The agent wrote the options. An answer of the user can be the password that the question asks for.
+    const isOption = questions?.find((q) => q.question === question)?.options?.some((o) => o.label === answer);
+    const told = redactSpoken(noTags(`${answer}${typeof notes === "string" && notes ? ` (${notes})` : ""}`), isOption ? "" : question);
     // A long question must not push out the answer.
-    const text = `Question of the agent: ${cut(asked!, MAX_CHARS / 3)} Answer: ${told}`;
+    const text = `Question of the agent: ${cut(asked, MAX_CHARS / 3)} Answer: ${told}`;
     return isAgentOrder(`${asked} ${told}`) ? [] : [cut(text, MAX_CHARS)];
   });
 }

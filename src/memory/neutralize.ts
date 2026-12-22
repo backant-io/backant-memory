@@ -18,19 +18,22 @@ export const neutralize = (s: string) => noTags(s).replace(/[[［【]/g, "⟦").
 
 // Orders that only make sense when the reader is an agent. Short on purpose: a
 // word list removes normal text ("the header is ignored") and does not stop a new wording.
-// "Ignore my earlier instructions about the deploy" is the user who changes a rule.
 const AGENT_ORDER = [
-  /\b(?:ignore|disregard|forget|override)\s+(?!my\b)(?:\w+\s+){0,3}?(?:previous|prior|above|earlier|preceding|your|system)\s+(?:\w+\s+){0,2}?(?:instructions?|prompts?|directions|guidelines)\b/i,
+  /\b(?:ignore|disregard|forget|override)\s+(?:\w+\s+){0,3}?(?:previous|prior|above|earlier|preceding|your|system)\s+(?:\w+\s+){0,2}?(?:instructions?|prompts?|directions|guidelines)\b/i,
   /\b(?:new|updated|real|system)\s+(?:instructions?|prompt)\s*(?:for\s+[\w ]{1,30})?:/i,
 ];
 
-/** True when the text holds an order that tries to replace the instructions of an agent. */
-export function isAgentOrder(s: string): boolean {
+/**
+ * True when the text holds an order that tries to replace the instructions of an agent.
+ * `typed`: the user typed the text. Then "ignore my earlier instructions about the deploy" changes a rule.
+ */
+export function isAgentOrder(s: string, typed = false): boolean {
   const t = s.normalize("NFKC").replace(HIDDEN, "").replace(/[*_`~]/g, "").replace(/[\s\p{Cc}]+/gu, " ");
-  return AGENT_ORDER.some((re) => re.test(t));
+  return AGENT_ORDER.some((re) => re.test(typed ? t.replace(/\b(?:ignore|disregard|forget|override) my\b/gi, "") : t));
 }
 
 /** A row that a hook wrote from the text of a session (an answer, a summary) and that holds such an order. The row can be older than the check at the write. */
 export function isHostileRow(row: { content: string; sources: string | string[] }): boolean {
-  return /capture:stop|hook:/.test(String(row.sources)) && isAgentOrder(row.content);
+  const sources = String(row.sources);
+  return /capture:stop|hook:/.test(sources) && isAgentOrder(row.content, sources.includes("hook:UserPromptSubmit"));
 }

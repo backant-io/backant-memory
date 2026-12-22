@@ -121,17 +121,24 @@ const PLAIN = /^(?:.*\.[a-z]{1,5}|v?\d+(?:[.,:-]\d+)*[a-z%]{0,3}|[^\s@]+@[^\s@]+
 /**
  * For the words of a person: there the value is often not next to its name. The word must look like a
  * password or a key, because "we store passwords with argon2id" is a fact that must stay.
+ * `question`: the text answers it, so the name can be there and the text can be the value alone.
  */
-export function redactSpoken(text: string): string {
+export function redactSpoken(text: string, question = ""): string {
   const hide = (word: string, isSecret: (w: string) => boolean): string => {
     const w = word.replace(/[.!?:]+$/, "");
     return !PLAIN.test(w) && !REFERENCE.test(w) && isSecret(w) ? MARK + word.slice(w.length) : word;
   };
   const mixed = (w: string) => w.length >= 8 && !w.includes("/") && [/[a-z]/, /[A-Z]/, /\d/, /[!#$%^&*?@+]/].every((re) => re.test(w));
   const generated = (w: string) => w.length >= 16 && /\d/.test(w) && /[a-z]/i.test(w) && (isRandom(w) || /^[\da-f-]+$/i.test(w));
-  return redact(text).replace(/[^\n]+?(?:[.!?](?=\s)|\n|$)/g, (sentence) => !TOLD.test(sentence) ? sentence : sentence
-    .replace(TOLD_PASSWORD, (_, head: string, word: string) => head + hide(word, (w) => isSecretValue(w, true, false)))
-    .replace(/[^\s"'`,;()]{8,200}/g, (word) => hide(word, (w) => mixed(w) || generated(w))));
+  if (/password|passwort|kennwort|passphrase|passcode|secret/i.test(question) && /^\S{6,200}$/.test(text)) return hide(text, (w) => isSecretValue(w, true, false));
+  let before = question; // "Here is the password for staging. S3cret!Pass99"
+  return redact(text).replace(/[^\n]+?(?:[.!?](?=\s)|\n|$)/g, (sentence) => {
+    const told = TOLD.test(before) || TOLD.test(sentence);
+    before = sentence;
+    return !told ? sentence : sentence
+      .replace(TOLD_PASSWORD, (_, head: string, word: string) => head + hide(word, (w) => isSecretValue(w, true, false)))
+      .replace(/[^\s"'`,;()]{8,200}/g, (word) => hide(word, (w) => mixed(w) || generated(w)));
+  });
 }
 
 export function redact(text: string): string {
