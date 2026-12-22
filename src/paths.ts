@@ -10,8 +10,10 @@ export interface ResolvedPaths {
   embeddingModel: string;// BACKANT_MEMORY_EMBEDDING_MODEL ?? KAIROS_EMBEDDING_MODEL ?? qwen3-embedding:0.6b
 }
 
+export const defaultHome = () => join(homedir(), ".claude/kairos");
+
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env): ResolvedPaths {
-  const home = env.BACKANT_MEMORY_HOME ?? join(homedir(), ".claude/kairos");
+  const home = env.BACKANT_MEMORY_HOME || defaultHome();
   const dbDir = join(home, "memory");
   return {
     home,

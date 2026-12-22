@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolvePaths } from "./paths.js";
 import { buildMemoryServer } from "./server.js";
 import { buildMemoryContext } from "./memory/context.js";
@@ -38,14 +39,14 @@ program.command("serve")
         ollamaUrl: paths.ollamaUrl,
         embeddingModel: paths.embeddingModel,
         toolProfile,
-        ...(dbOverride ? { memoryDbPath: dbOverride } : {}),
+        memoryDbPath: dbOverride || join(paths.dbDir, ".index.db"),
       });
       if (await siblingIsHealthy(port)) {
         process.stderr.write("healthy sibling already on port; exiting\n");
         process.exit(0);
       }
       const token = ensureToken(paths.tokenPath);
-      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel });
+      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel, kairosHome: paths.home });
       startSupervisor();
       process.stderr.write(`backant-memory ${pkg.version} listening on 127.0.0.1:${port}\n`);
     } else {
@@ -65,6 +66,7 @@ program.command("serve")
               workspaceCwd: process.cwd(),
               embeddingModel: paths.embeddingModel,
               forceLocal: true,
+              kairosHome: paths.home,
             });
             return buildMemoryServer({
               workspaceCwd: process.cwd(),
@@ -84,8 +86,9 @@ program.command("install")
   .option("--no-hook")
   .option("--port <n>")
   .option("--refresh-service")
+  .option("--compact-window <tokens>", "set Claude Code autoCompactWindow: compact early, memory refills (250000 is the best in money: -27% tokens, -5% money against 500000 in a replay of real sessions)")
   .action(async (opts) => {
-    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined });
+    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined, compactWindow: opts.compactWindow ? Number(opts.compactWindow) : undefined });
     console.log(`installed: MCP at ${r.url}; run 'backant-memory status' to verify`);
   });
 
@@ -147,7 +150,7 @@ program.command("usage")
     console.log(opts.json ? JSON.stringify(report, null, 2) : renderUsageReport(report, { days }));
   });
 
-// ---- the four memory verbs (spec: employees carry the CLI, never MCP) ----
+// ---- the memory verbs (spec: employees carry the CLI, never MCP) ----
 // Each opens the SAME repo-scoped store `serve` opens for stdio, so an effect
 // written here is found by the MCP tools that store serves, and vice versa.
 // Errors (store unreachable, bad enum, ltm without a reason) fall through to the
@@ -220,6 +223,29 @@ program.command("episode")
       actionType: opts.actionType,
       epicId: opts.epicId,
     })));
+  });
+
+program.command("adopt")
+  .description("older rows of repos without a github.com origin that name no repo: list them, or give them to the repo of this folder")
+  .argument("[ids...]", "the ids that belong to this repo; with none, list the rows")
+  .option("--all", "all of them belong to this repo")
+  .action(async (ids, opts) => {
+    const { openCliStore, runAdopt, recallLines } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    const { rows, adopted } = await runAdopt(store, { ids, all: opts.all });
+    if (adopted === null) for (const l of recallLines(rows)) console.log(l);
+    else console.log(JSON.stringify({ repo: store.repo, adopted }));
+  });
+
+program.command("forget")
+  .description("delete a memory for good, with its vector, search row, history and edges")
+  .argument("[id]", "the id a recall printed")
+  .option("--match <text>", "instead of an id: each row of this repo that contains this exact text; only lists the ids unless --yes is given")
+  .option("--yes", "delete the rows that --match found")
+  .action(async (id, opts) => {
+    const { openCliStore, runForgetAll } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    console.log(JSON.stringify(await runForgetAll(store, { id, match: opts.match, yes: opts.yes })));
   });
 
 program.parseAsync().catch((err) => {

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildMemoryServer } from "../../src/server.js";
 import { startHttpDaemon } from "../../src/daemon/http.js";
+import { buildMemoryContext } from "../../src/memory/context.js";
+import { writeStm } from "../../src/tools/memory/write-stm.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
 
 let base: string, close: () => Promise<void>, kairosHome: string;
@@ -61,6 +63,16 @@ describe("http daemon", () => {
     expect(r.status).toBe(200);
     const j = await r.json();
     expect(j.digest).toBe("");
+  });
+
+  it("/digest?brief=1 gives only the handoff brief: a headless session wants no digest", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "bam-brief-cwd-"));
+    const { db } = await buildMemoryContext({ workspaceCwd: cwd, kairosHome, forceLocal: true, embeddingModel: "test-model" });
+    await writeStm({ db, embedder: fakeEmbedder, input: { type: "observation", content: "deploys go through make release", sources: [] } });
+    await db.close();
+    const get = async (q: string) => (await (await fetch(`${base}/digest?cwd=${encodeURIComponent(cwd)}${q}`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()).digest;
+    expect(await get("")).toContain("make release");
+    expect(await get("&brief=1")).toBe("");
   });
 
   it("rejects /recall without a bearer token", async () => {

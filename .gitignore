@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.tgz
 .worktrees/
+eval/.repos/
+eval/cloud/launched.jsonl

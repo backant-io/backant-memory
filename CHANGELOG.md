@@ -2,6 +2,40 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
+## 0.5.0 (2026-12-22)
+
+Upgrade notes:
+
+- Run `backant-memory install` after the update. It adds the new PreToolUse hook, and with `BACKANT_MEMORY_HOME` set it gives this folder to the service.
+- `serve`, the shell verbs and `install` now use `BACKANT_MEMORY_HOME`. 0.4.1 ignored it and wrote to `~/.claude/kairos/memory`. If you set this variable, the rows from before do not show until you move them: see "Move your memories to another data home" in the README.
+- Each repo without a github.com origin has its own memory. In 0.4.1 all of them shared one, and each saw the rows of the others. Old rows go to the repo that their sources name with a full path. The others stay in the store and do not show: `backant-memory adopt` lists them, `backant-memory adopt --all` or `adopt <id>` gives them to the repo of the folder.
+- A github.com remote with a user name or token in the URL, with `http://` or with a trailing slash is now `owner/repo`. Rows that 0.4.1 wrote for such a checkout stay in `ns-__local__.db`, and `adopt` copies them.
+
+Changes:
+
+- The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
+- A PreToolUse hook on the Agent tool gives a subagent the recall and the code for its own prompt.
+- The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get only the handoff brief.
+- No recall for text that Claude Code sends as a prompt: the end of a background task, a subagent report, a shell command. In one real store these were two of three recalls.
+- After a compaction the recall shows rows and code again that the session had seen before.
+- Recall says which cited lines changed since the row was written.
+- Secrets are redacted before a text is stored or embedded. `backant-memory forget <id>` or `forget --match "<text>"` deletes rows for good, also in the store that 0.4.1 shared between repos.
+- `usage` reports the tokens of the automatic recall and how many cited files were then opened.
+- The recall ranking gives the cosine the larger weight (0.6) and leaves function words out of the keyword query.
+- `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
+- Recall on each prompt shows up to 900 characters and 3 cited files per hit.
+- `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings. It refuses a window smaller than two times the fixed part of your newest sessions.
+- `doctor` shows the fixed part (first call, number and tokens of the tools) and warns when it is more than half of the window.
+- When the tools fill the context and a session compacts again after less than 20 calls, one message tells you. The model does not see it.
+- Before a compaction the summary is asked to keep your standing instructions, open tasks, decisions and ids. After it, the session gets back the last request, the files changed and read, and the commands that worked.
+- The daemon no longer stops after its first `/digest` request.
+- The digest is no longer empty when the active `task_state` has no `touched` list.
+- The global store of the HTTP daemon is in `BACKANT_MEMORY_HOME`.
+- `memory_recall` with a larger `k` no longer returns the shorter cached list.
+- A cut text no longer ends with half of an emoji.
+- Session summaries and recall keep no text that tries to give orders to an agent, no tags and no hidden characters.
+- Patched versions of the MCP SDK and its web server parts.
+
 ## 0.4.1 (2026-09-24)
 
 - WAL journal mode, `busy_timeout` and reconnect-and-retry on `SQLITE_BUSY` for the shared namespace database (#10, fixes #8).

@@ -24,9 +24,11 @@ You need Node 20 or newer and Docker. Docker is only there to run Ollama, which 
 
 You open Claude Code in a repo and three things happen on their own.
 
-**At session start** your agent gets a digest: the handoff brief if an epic is in flight, the summary of the last session under "Last session - resume here", and a recall of the durable knowledge for this repo.
+**At session start** your agent gets a digest: the handoff brief if an epic is in flight, the summary of the last session under "Last session - resume here", and up to 6 short rows of the durable knowledge for this repo. Headless sessions (`claude -p` and the Agent SDK) get only the handoff brief, which is empty unless an agent daemon such as backant-kairos wrote one, and the recall on each prompt.
 
-**On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
+**On every prompt** the prompt is used as a cue and the best hits are injected as `## Memory recall - <repo>`, each line with tier, type, age, up to 3 cited files and id. Slash commands and prompts under 12 characters are skipped, a hit is shown once per session, and the hook has a hard deadline of 2.5 seconds so your prompt goes through either way.
+
+**When your prompt is about code in the repo** the same hook also looks up the functions it is about, reads them from your working tree and puts up to 8 of them next to the hits as `## Current code for this prompt`, with file and lines. Your agent can usually answer or start to edit right from there and you save the turns it would have spent on searching. When your agent starts a subagent, the subagent gets the hits and the code for its own task as well.
 
 **At compaction and at session end** one session summary is written: the prompts, the files touched, the branch and the outcome. It is built from the transcript by plain code and the next session reads it first.
 
@@ -34,7 +36,9 @@ Your agent also has the nine tools below, and the block `install` adds to your g
 
 ## How the memory works
 
-Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically and a checkout with no origin gets a local-only store.
+Everything lives in one SQLite file per GitHub owner under `~/.claude/kairos/memory/` and every row is stamped with `owner/repo` from the git origin of the working directory. Switching projects switches memory automatically.
+
+Repos without a github.com origin share one local file, `ns-__local__.db`, and each one has its own key in it: `host/path` of the remote, or the git directory when there is no remote, so all worktrees of a repo share their memory. A folder that is not in a git repo has a key of its own. If you move a repo that has no remote, it starts with an empty memory.
 
 ### Two tiers
 
@@ -50,7 +54,7 @@ An episode is an attempt at a decision point: the situation, what the agent did,
 Recall is hybrid: the cue goes through BM25 full-text search and a cosine search over the embedding, and the top 50 candidates are fused with the stored weight, recency and how often the entry was cited:
 
 ```
-0.4 · bm25 + 0.4 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
+0.3 · bm25 + 0.6 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
 ```
 
 Recency decays over 30 days and the citation term is capped at 5. Results are cached per cue until the store changes and every recall writes a trace, so you can see later why a hit ranked where it did. Hits carry `created` and `last_reinforced` so a months-old note reads as months old.
@@ -87,7 +91,7 @@ Servers started with `serve --tools full` (the HTTP daemon does this by default)
 
 ## Shell verbs
 
-Some agents only have a shell, so the four verbs open the same repo-scoped store the MCP server opens for that checkout, so a verb and a tool call land in one memory:
+Some agents only have a shell, so the verbs open the same repo-scoped store the MCP server opens for that checkout, so a verb and a tool call land in one memory:
 
 ```bash
 backant-memory recall --cue "auth token refresh bug" --k 5
@@ -98,18 +102,29 @@ backant-memory write --tier ltm --type lesson \
   --content "..." --source PR#41 --reason "verified by the failing test in CI"
 backant-memory episode --situation "..." --action "..." \
   --expected success --outcome partial --evidence "test X still red"
+backant-memory adopt            # list rows from 0.4.1 that name no repo
+backant-memory adopt --all      # they belong to the repo of this folder
+backant-memory forget stm_2026-01-31_1a2b3c4d
 ```
 
-`recall` prints one JSON object per line so it pipes into `jq` and `grep`, the other three print one JSON line with what they wrote, and a verb exits non-zero with the reason on stderr when the store or Ollama is unreachable. Run them from inside the checkout the memory belongs to.
+`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when the store or Ollama is unreachable. Run them from inside the checkout the memory belongs to.
+
+## Secrets
+
+Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
+
+The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it.
+
+`backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks |
+| `backant-memory install` | wires everything up; safe to re-run, `--no-hook` skips the hooks, `--compact-window <tokens>` (100000 or more, and at least two times the fixed part of your sessions, see `doctor`; 250000 is the best in money) sets `autoCompactWindow` in `~/.claude/settings.json` |
 | `backant-memory status` | launchd state and `/healthz` in one line |
-| `backant-memory doctor` | every install check, pass or fail per item; `--verify-restart` kills the daemon and proves launchd brings it back |
-| `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns |
+| `backant-memory doctor` | every install check, pass or fail per item, and the fixed context of your newest sessions (first call, tools) against `autoCompactWindow`; `--verify-restart` kills the daemon and proves launchd brings it back |
+| `backant-memory usage --days 30` | adoption from your Claude Code transcripts: sessions by entrypoint, hook presence, memory calls per 1k turns, tokens of the automatic recall and how many cited files were then opened |
 | `backant-memory print-config` | config snippets for other MCP clients |
 | `backant-memory serve` | the MCP server; `--stdio` (default) or `--http` |
 | `backant-memory uninstall` | reverses `install`; your memories stay |
@@ -122,7 +137,7 @@ backant-memory episode --situation "..." --action "..." \
 2. The `backant-memory` MCP server in `~/.claude.json` over stdio with `alwaysLoad: true`, so every session has the tools loaded from the first turn.
 3. A managed block in `~/.claude/CLAUDE.md` between `backant-memory:start` and `backant-memory:end` markers. Everything outside the markers stays yours.
 4. The skill at `~/.claude/skills/backant-memory/SKILL.md`.
-5. The three hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, and PreCompact plus SessionEnd.
+5. The hooks in `~/.claude/settings.json`: SessionStart, UserPromptSubmit, PreToolUse on the Agent tool (a subagent gets the recall and the code for its own prompt), PreCompact and SessionEnd. Run `install` again after an update: it adds new hooks and replaces the entries of an older path.
 
 ## Other agents
 
@@ -141,7 +156,7 @@ Everything is optional and read from the environment.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `BACKANT_MEMORY_HOME` | `~/.claude/kairos` | data home, shared with backant-kairos; the hooks honour it too |
+| `BACKANT_MEMORY_HOME` | `~/.claude/kairos` | data home, shared with backant-kairos; set it where your agent runs and also when you run `install`, which gives it to the launchd service |
 | `BACKANT_MEMORY_PORT` | `41414` | daemon port |
 | `BACKANT_MEMORY_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama; falls back to `KAIROS_OLLAMA_URL` |
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
@@ -150,13 +165,27 @@ Everything is optional and read from the environment.
 
 A store remembers the embedding model it was built with and refuses a different one, so vector recall stays consistent across devices. Embeddings are computed on your machine through Ollama and the store is a SQLite file under your home directory.
 
+### Move your memories to another data home
+
+0.4.1 wrote to `~/.claude/kairos` also when `BACKANT_MEMORY_HOME` was set. `backant-memory doctor` tells you when that folder still holds stores. Close all agent sessions, then:
+
+```bash
+launchctl bootout gui/$(id -u)/io.backant.memory
+mkdir -p "$BACKANT_MEMORY_HOME/memory/before-move"
+mv "$BACKANT_MEMORY_HOME"/memory/ns-* "$BACKANT_MEMORY_HOME/memory/before-move/"
+mv ~/.claude/kairos/memory/ns-* "$BACKANT_MEMORY_HOME/memory/"
+backant-memory install
+```
+
+`before-move` then holds only the session summaries that the 0.4.1 hooks wrote.
+
 ## Uninstall
 
 ```bash
 backant-memory uninstall
 ```
 
-Boots the service out, removes the plist and strips only the content inside its own markers and keys, and your memories and the skill directory stay.
+Boots the service out, removes the plist and strips only the content inside its own markers and keys, and your memories, the skill directory and `autoCompactWindow` stay.
 
 ## Shared with kairos
 

@@ -20,6 +20,28 @@ describe("parseOriginUrl", () => {
     });
   });
 
+  it("ignores userinfo, so a credentialed remote stays owner/repo", () => {
+    expect(parseOriginUrl("https://x-access-token:example@github.com/pallets/flask.git")).toEqual({
+      owner: "pallets",
+      repo: "flask",
+      repoKey: "pallets/flask",
+      namespace: "pallets",
+    });
+    expect(parseOriginUrl("https://git@github.com/expressjs/express")).toEqual({
+      owner: "expressjs",
+      repo: "express",
+      repoKey: "expressjs/express",
+      namespace: "expressjs",
+    });
+  });
+
+  it("gives one identity to a remote with and without .git and a trailing slash", () => {
+    // WHY: git accepts all four. A second identity hides the rows of the first.
+    for (const tail of ["", "/", ".git", ".git/"]) {
+      expect(parseOriginUrl(`https://github.com/pallets/flask${tail}`)!.repoKey).toBe("pallets/flask");
+    }
+  });
+
   it("sanitizes owner into a libSQL-safe namespace", () => {
     expect(parseOriginUrl("git@github.com:My.Org/Repo.git")!.namespace).toBe("My-Org");
   });

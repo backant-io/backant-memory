@@ -1,15 +1,51 @@
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { resolvePaths } from "./paths.js";
-import { serviceStatus, plistPath } from "./daemon/launchd.js";
+import { join, resolve } from "node:path";
+import { defaultHome, resolvePaths } from "./paths.js";
+import { serviceStatus, plistPath, parsePlistSettings } from "./daemon/launchd.js";
 import { siblingIsHealthy } from "./daemon/supervisor.js";
+import { HOOKS } from "./install/installer.js";
+import { commandsOf } from "./install/hook-registration.js";
+import { SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
+import { contextLine, recentLoad } from "./context-load.js";
+
+/** One line for each hook: true when its event runs it exactly one time and the file exists. */
+export function hookChecks(hooks: unknown): Array<[string, boolean]> {
+  return HOOKS.map(({ event, file, what }) => {
+    const path = new RegExp(`"([^"]*hooks/${file}\\.js)"|(\\S*hooks/${file}\\.js)`);
+    const found = commandsOf(hooks, event).flatMap((c) => { const m = path.exec(c); return m ? [m[1] ?? m[2]!] : []; });
+    return [`hook: ${event} ${what}${found.length > 1 ? ` (registered ${found.length} times)` : ""}`, found.length === 1 && existsSync(found[0]!)];
+  });
+}
+
+/** Rows that exist and do not show: not a failure of the install. */
+async function hiddenRows(dbDir: string): Promise<string[]> {
+  const notes: string[] = [];
+  const other = join(defaultHome(), "memory");
+  if (other !== dbDir && existsSync(other) && readdirSync(other).some((f) => /^ns-.*\.db$/.test(f))) {
+    notes.push(`${other} holds stores that BACKANT_MEMORY_HOME hides; the README says how to move them`);
+  }
+  const file = join(dbDir, `ns-${SHARED_LOCAL_KEY}.db`);
+  if (existsSync(file)) {
+    const { openMemoryDb } = await import("./memory/libsql-db.js");
+    const { assignKnownRows } = await import("./memory/local-rows.js");
+    const db = await openMemoryDb({ localPath: file });
+    const n = await assignKnownRows(db);
+    await db.close();
+    if (n > 0) notes.push(`${n} older rows have no known repo; 'backant-memory adopt' lists them`);
+  }
+  return notes;
+}
 
 export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise<number> {
   const paths = resolvePaths();
   const checks: Array<[string, boolean | string]> = [];
   checks.push(["launchd service", await serviceStatus()]);
   checks.push(["plist present", existsSync(plistPath())]);
+  if (existsSync(plistPath())) {
+    const home = parsePlistSettings(readFileSync(plistPath(), "utf8")).home ?? defaultHome();
+    checks.push([`service data home ${home}`, home === resolve(paths.home)]);
+  }
   const healthy = await siblingIsHealthy(paths.port);
   checks.push([`http healthz :${paths.port}`, healthy]);
   checks.push(["token file 0600", existsSync(paths.tokenPath) && (statSync(paths.tokenPath).mode & 0o777) === 0o600]);
@@ -18,10 +54,7 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
   checks.push(["mcp registered", mcpEntry !== undefined]);
   checks.push(["mcp alwaysLoad (not deferred behind ToolSearch)", mcpEntry?.alwaysLoad === true]);
   const settingsPath = join(homedir(), ".claude/settings.json");
-  const hooksJson = existsSync(settingsPath) ? JSON.stringify(JSON.parse(readFileSync(settingsPath, "utf8")).hooks ?? {}) : "";
-  checks.push(["hook: SessionStart digest", hooksJson.includes("session-start-recall")]);
-  checks.push(["hook: UserPromptSubmit auto-recall", hooksJson.includes("hooks/prompt-recall")]);
-  checks.push(["hook: PreCompact/SessionEnd summary", hooksJson.includes("hooks/session-summary")]);
+  checks.push(...hookChecks(existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).hooks : undefined));
   const cmd = join(homedir(), ".claude/CLAUDE.md");
   checks.push(["CLAUDE.md block", existsSync(cmd) && readFileSync(cmd, "utf8").includes("backant-memory:start")]);
   checks.push(["skill installed", existsSync(join(homedir(), ".claude/skills/backant-memory/SKILL.md"))]);
@@ -48,11 +81,16 @@ export async function runDoctor(opts: { verifyRestart?: boolean } = {}): Promise
     }
   }
 
+  // Not a check of the install: it does not change the exit code.
+  const load = recentLoad(join(homedir(), ".claude/projects"));
+  if (load) console.log(contextLine(load, existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")).autoCompactWindow : undefined));
+
   let ok = true;
   for (const [name, val] of checks) {
     const pass = val === true || val === "running";
     if (!pass) ok = false;
     console.log(`${pass ? "PASS" : "FAIL"}  ${name}${typeof val === "string" ? ` (${val})` : ""}`);
   }
+  for (const note of await hiddenRows(paths.dbDir).catch(() => [])) console.log(`NOTE  ${note}`);
   return ok ? 0 : 1;
 }

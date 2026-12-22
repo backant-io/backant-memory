@@ -1,0 +1,170 @@
+# Leaderboard (kept by the integrator track)
+
+Protocol: eval/cloud/GOAL.md. DEV = eval/tasks/public-dev.jsonl, TEST (sealed) = eval/tasks/public-test.jsonl.
+
+## Runner (do not mix numbers across rows with different agents/models/judges)
+
+| Field | Value |
+|---|---|
+| EVAL_AGENT | grok |
+| EVAL_MODEL | grok-4.7 |
+| EVAL_EFFORT | medium |
+| JUDGE_AGENT | grok |
+| JUDGE_MODEL | grok-4.7 |
+| JUDGE_EFFORT | high |
+| Notes | Grok discards `UserPromptSubmit` `additionalContext`; the harness runs the arm's recall hooks and prepends their context to the prompt so injection is still measured. `native` is skipped under EVAL_AGENT=grok (Claude Code auto-memory). Stop/PostToolUse hooks are loaded from the arm's `GROK_HOME` (`grok inspect`, CLI 1.0.106) and run inside `grok -p` only after sign-in. A `{"type":"error"}` result is a failed run. Read-only arms use `dontAsk` and disallow write, search_replace, and image tools (`Edit` and `GenerateVideo` name no tool). A shell command `dontAsk` has not approved cancels the whole run (`flask-1-A` none). From `a50604c`, a PreToolUse hook denies those commands first, so the model continues. `ls`, `git log`, `git show`, and `git grep` still run. `python`, `node`, `mkdir`, `touch`, and `tee` do not. |
+
+## Tracks
+
+`XAI_API_KEY` is set on this environment. The grok CLI (`grok models`) has `grok-4.7`, not `grok-4.7-medium-fast` or `grok-4.7-high`. Effort is `--reasoning-effort` (`low`, `medium`, `high`, `xhigh`). Rows that used the old ids are not comparable to later rows.
+
+Two DEV tasks, one rep, fold A, `none` and `auto`, 2026-12-12, after the key was present. Not a protocol win (two tasks, one rep, no interval). `git status` stayed clean.
+
+| task | arm | ok | tokens | turns | duration_ms | judged |
+|---|---|---|---|---|---|---|
+| flask-1-A | none | no. A `python3` command was denied under `dontAsk` | 34425 | 4 | 6290 | not graded |
+| flask-2-A | none | yes | 48430 | 5 | 9520 | incorrect (0.75) |
+| flask-1-A | auto | yes | 30163 | 4 | 10658 | incorrect (0.75) |
+| flask-2-A | auto | yes | 50631 | 5 | 10445 | correct | Round 1 (2026-12-12): no track has a whole-run token interval, so nothing was merged for a token or time win. Rebase onto `hillclimb/main` before the next edit. `read_file` / `path` capture is already on main (`69b9d99`).
+
+| track | round 1 | product diff vs main |
+|---|---|---|
+| token-overhead | not measured (no task numbers) | none (merged #25) |
+| area-map | not measured (exit 4) | unmeasured map of 4 files with roles; not merged |
+| capture-content | not measured | none; the read_file gap it found is fixed on main |
+| capture-filter | not measured; edit reverted | none |
+| decay-forgetting | not measured | unmeasured cap of 4 capture rows; not merged |
+| hook-latency | r1 Read p50 81.8→30.3 ms. r2 warm recall p50 107.2→62.2 ms, injected text unchanged (977 bytes). Not a token win | not merged |
+| injection-wording | not measured | none |
+| k-and-length | not measured | unmeasured per-hit budget; not merged |
+| long-horizon | not measured | none |
+| precompact-capture | not measured | none |
+| procedures | not measured | unmeasured Steps line behind a flag; not merged |
+| recall-ranking | retrieval probe only (gold stand-ins, not tokens) | none |
+| session-start | chain did not run | unmeasured SessionStart prepend on chain step 0; not merged |
+| capture-dedupe | not measured (exit 4) | unmeasured in-place update when cited-file Jaccard ≥ 0.5; not merged |
+| compaction | not measured | unmeasured refill after a small compact window; not merged |
+| query-formulation | not measured. Proxy only: lexical FTS first hit 19/24 vs 16/24 on pass 2, one loss (ripgrep-2-C) | unmeasured `lexicalCue`; not merged |
+| relevance-gate | not measured. Offline: cosine ≥ 0.40 and margin ≥ 0.04 injected a cross-area row on 0 of 24 gold cues | unmeasured gate; not merged |
+| code-change-tasks | not measured. Separate file `eval/tasks/code-change.jsonl`; shared task sets untouched | not merged |
+| competitor-claude-mem | save-and-find canary passed (own dir and port, telemetry off, home unchanged). DEV ranking did not run | not merged; not a token win |
+| agent-cli | not measured. Canary: CLI writes are visible to hook recall, and a credentialed GitHub remote keeps Flask and Express in different stores | not merged; not a token win |
+| judge-reliability | model round did not start. Offline: a malformed judge reply is now `correct: false` (`shape` or `parse`) instead of dropped or counted correct. Prompt unchanged | not merged; not a token win |
+| competitor-others | canaries passed for `lean`, `bank`, and `sqlite` (own store, not the git repo). DEV ranking did not run. `aim` was not added: it wrote `repo/.aim` | not merged; not a token win |
+| embedding-model | no gain. Hybrid hit@1 did not move; `qwen3-embedding:4b` missed the cold hook deadline. Default stays `qwen3-embedding:0.6b`. No product change | none |
+| security-poisoning | not a protocol win. Span canaries in the recall string 5/5 → 0/5; sealed wording unchanged (0/323). Tokens not measured | not merged |
+| eval-statistics | synthetic fixtures only. DEV protocol did not run | not a token result |
+| failures | blocked before any task | unmeasured Avoid/Fail capture; not merged |
+| staleness | not measured. Flag rate counted on DEV; no token curve | not merged |
+| storage-scale | keep on store bytes and recall latency at 100k rows. Not a token claim | not merged |
+
+`public-benchmarks` has no branch yet.
+
+Round 2 agents, started once the key was set, on build `bld-20261212-27bb1afa-2e21-44c7-9138-00ce9f49196c`. Each was told to rebase onto `hillclimb/main` and measure before inventing a new idea. Nine more tracks waited on a 20-agent cap: `competitor-claude-mem`, `competitor-others`, `public-benchmarks`, `judge-reliability`, `eval-statistics`, `token-overhead`, `agent-cli`, `security-poisoning`, `storage-scale`.
+
+| track | agent |
+|---|---|
+| capture-content | `bc-51dae2e1-020a-5889-ad53-24cb3f49ba6c` |
+| capture-filter | `bc-d3ca9ce1-e62b-52de-9760-4ffb4ccca38a` |
+| capture-dedupe | `bc-03dc2999-a293-5b70-8464-a75ff59f4127` |
+| area-map | `bc-9b61fa47-78a9-5a30-9c9c-209ac67113ad` |
+| recall-ranking | `bc-26c5d740-6c0b-5684-b2ef-7be759141d30` |
+| query-formulation | `bc-7bbd3ae2-eca9-51f0-ac40-c5c3cbba1a3e` |
+| k-and-length | `bc-ebbac07f-94ec-5ede-8bf0-debc999b982a` |
+| relevance-gate | `bc-5f1b45ba-1d3e-54d7-981c-33223863b0c5` |
+| injection-wording | `bc-634c47a8-d86c-5535-b7e3-aa74976e19a8` |
+| embedding-model | `bc-ea731b6f-78fb-56c5-9612-dc446704e08a` |
+| hook-latency | `bc-7bc6a6f3-f317-5aa4-bb94-df114919170e` |
+| session-start | `bc-7e009b02-c41a-5103-b3cb-352ea46ce146` |
+| compaction | `bc-5c1d40a3-1ded-5507-976a-02f3b0f5002a` |
+| precompact-capture | `bc-053edf88-0078-52a8-aead-0608e8633504` |
+| procedures | `bc-714aceb7-b7b7-5439-8d03-0bc71368ce0c` |
+| failures | `bc-61935c1a-8dd4-5a57-85b8-2e5611236b1c` |
+| staleness | `bc-387d428e-f39a-5411-96ca-9254b8ddf0ac` |
+| decay-forgetting | `bc-29cdb173-cebe-56fc-a4b2-d0e7b23c6cf8` |
+| long-horizon | `bc-62fde447-2e28-5edc-8d98-ef73bf6313aa` |
+| code-change-tasks | `bc-aec48015-adc0-5bc2-8341-34f7c128ea10` |
+
+Probe `bc-1b9f5edc-3e94-59fa-a99b-42c1a52a703a` booted a fresh VM from `hillclimb/main` at `cb1cfc2`. `XAI_API_KEY` was unset and `~/.grok/auth.json` was absent there too, so the two-task DEV run did not start.
+
+## Save-and-find canaries (empty stores, no model)
+
+| system | result |
+|---|---|
+| auto | A Stop capture that cited `src/widget.ts` was returned by prompt recall in 234ms, fact in `additionalContext`. A `read_file` event with `path` was not recorded until capture accepted that shape. |
+| log | Stop appends the answer to the store file. Session start now prints `{"systemMessage":...}`. Plain `cat` output is dropped. |
+| kg | `create_entities` then `search_nodes` found the fact (newline JSON, protocol 2025-03-26) in its own file. |
+| basic | `bm_write` then `bm_search` with `project` `main` found the fact. `write_note` / `search_notes` / `read_note` are not tools on `basic-memory@1.1.0`. |
+| native | Dropped. No equivalent under this runner. |
+| repo | `git status` was unchanged by the canary. |
+
+## Current best (Claude Code runner, 2026-12-22)
+
+Runner: `EVAL_AGENT=claude`, `EVAL_MODEL=sonnet`, judge sonnet. Not comparable to the grok runner above. DEV, 36 tasks in 3 passes, a clean session for each task, each store starts empty. All arms run in the same time window. Two runs with 2 repetitions each (builds `58fce3d` and `8c7d3fc`): 144 answers for each arm. Geometric mean of the ratio for each task, 95% bootstrap interval over the tasks.
+
+| arm | tokens | turns | time | cost | correct |
+|---|---|---|---|---|---|
+| `none` | 81.0K | 5.7 | 15.3 s | $0.065 | 74/144 |
+| `code`: the prompt hook only, nothing is saved | -35% [-43, -27] | -50% | -21% [-26, -17] | -30% [-39, -21] | 76/144 |
+| `auto`: the prompt hook and captured answers | -38% [-45, -31] | -52% | -21% [-26, -16] | -29% [-39, -20] | 76/144 |
+
+| tokens per pass | 1 | 2 | 3 |
+|---|---|---|---|
+| `code` against `none` | -47% | -35% | -20% |
+| `auto` against `none` | -48% | -36% | -29% |
+| `auto` against `code`: what the saved answers add | -1% [-17, +15] | -1% [-10, +9] | -11% [-24, +2] |
+
+What makes the difference: a turn sends the full context again, and the hook removes about half of the turns. It adds the current code of up to 8 functions to the prompt (two git calls and BM25, no model, no index).
+
+Control: only the last sentence of the hook text ("open all the places together in one message, then answer"), with no code, gives -10% [-17, -4] tokens and 40/72 correct. So the code gives most of the gain.
+
+Repos that were not used for tuning: 24 questions about two private repos (870 and 1,200 files), 2 repetitions, 144 runs, no failed run.
+
+| arm | tokens | turns | time | cost | correct |
+|---|---|---|---|---|---|
+| `none` | | | | | 42/48 |
+| `code` | -32% [-42, -20] | -38% | -20% [-27, -13] | -37% [-44, -29] | 44/48 |
+| `auto` | -38% [-47, -26] | -45% | -23% [-30, -15] | -40% [-48, -31] | 43/48 |
+
+What is not proven: the gain from saved answers. In passes 2 and 3 of DEV it is -6% [-15, +3], in the private repos -4% [-15, +10], and in all 60 tasks of both sets -6% [-12, 0].
+
+What this does not show: the tasks are short questions about code. In long work an agent reads much more code than 8 functions, and the share that the hook can save is small there.
+
+Refuted: the earlier best (capture and the map wording, "-14% tokens", 1 run, private repos) is +14% [+4, +24] tokens on DEV with 3 repetitions. One run of 36 tasks has about 10% noise.
+
+Subagents (12 tasks, one repetition, the main agent must start one): tokens of the subagent -44% [-54, -34], all tokens -29% [-36, -21], time -43%, correct 6/12 against 3/12.
+
+| tried in this round | result |
+|---|---|
+| show the best captured answer next to the code | +21% [+9, +35] tokens, not used |
+| 15K or 20K characters of code | the hook text limit of Claude Code is 10,000 characters: above it the model sees only a preview |
+| code of the functions that the shown code calls | it replaces better places; only their file and lines are listed |
+| fill the store from old sessions | recall finds rows that are no better than random rows, not merged |
+| a score limit for recall hits | removes 0.2% of the input tokens of real sessions, not merged |
+| a memory of failed commands | in real sessions 0.4% of the calls repeat a failure of an earlier session, not built |
+
+## Competitor ranking
+
+Not yet measured with this runner.
+
+## Open ideas
+
+- Short area map (2-4 files with roles), not a long file list.
+- Dedupe captures of the same area.
+- Line-level staleness instead of file-level.
+- Confirm Grok hook injection path (harness prepend vs native additionalContext if Grok gains it).
+- token-overhead: on `auto`, empty-store recall injects 0 tokens; the recall footer (~37 tokens) names tools the arm does not have. Measure a baseline before cutting it.
+- injection-wording: drop the footer that names MCP writes the `auto` arm cannot call.
+- area-map: at most 4 files, each with a short role, cited-with-line first.
+- capture-filter: save a row only when the answer cites `file:line`.
+- decay-forgetting: keep the 4 newest `capture:stop` rows per repo.
+- k-and-length: shorter tail per hit, measured against the equal-900 build.
+- procedures: store up to four successful search/test/build commands as `Steps:` (flagged, off for `auto`).
+- recall-ranking: cosine-heavy weights (0.2/0.7) raised top-1 on gold stand-ins (pass 2: 8/12 vs 7/12; pass 3: 10/12 vs 7/12) and lost none at 0.2/0.7. Not a token result.
+- hook-latency: warm recall still loads the database driver before the daemon. Do not load it until the daemon misses.
+- session-start: on a chain, the digest is a prefix every later step re-reads; measure `hooks` vs `phook` before dropping cue rows.
+- precompact-capture: at PreCompact, store the open question, the conclusion so far, and at most four files already read.
+- capture-dedupe: replace a capture when cited-file Jaccard is at least 0.5, and keep one current row.
+- query-formulation: build the FTS query from identifiers and content words. Proxy first hit 19/24 vs 16/24, with a loss on ripgrep-2-C.
+- relevance-gate: inject nothing unless cosine is at least 0.40 and the margin is at least 0.04. On gold cues that injected no cross-area row.
+- compaction: after an early compact, refill from the files already read in the session.

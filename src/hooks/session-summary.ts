@@ -1,16 +1,21 @@
-import { pathToFileURL } from "node:url";
+import { isHookEntry } from "./is-entry.js";
+import { cut } from "./clip.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { basename } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { embeddingToJson } from "../memory/embedding-util.js";
+import { redact } from "../memory/redact.js";
 import type { MemoryDb } from "../memory/libsql-db.js";
 import type { Embedder } from "../ollama/embeddings.js";
 import { Embedder as OllamaEmbedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
+import { INJECTED_DIR } from "./prompt-recall.js";
+import { isAgentOrder, neutralize, noTags } from "../memory/neutralize.js";
+import { contextLoad, loopWarning, readTail } from "../context-load.js";
 
 /**
  * PreCompact + SessionEnd hook: close the write side deterministically.
@@ -32,7 +37,13 @@ const MAX_PROMPT_CHARS = 200;
 const MAX_OUTCOME_CHARS = 400;
 const MAX_TOUCHED = 12;
 const HARD_DEADLINE_MS = 30_000;
+const HOOK_DEADLINE_MS = 1400; // SessionEnd has 1.5 s
+const PRECOMPACT_DEADLINE_MS = 10_000; // it reads the transcript itself; the installer gives it 20 s
 const LATEST_MAX_AGE_DAYS = 21;
+const MAX_REFILL_FILES = 8;
+const MAX_REFILL_COMMANDS = 4;
+/** Commands that only look at files: the file list covers them. */
+const SEARCH_COMMAND = /^\s*(?:cd\s+\S+\s*(?:&&\s*|$))?(?:$|(?:ls|cat|head|tail|wc|grep|rg|find|sed|echo|git\s+(?:log|show|diff|status|grep))\b)/;
 
 export interface SessionSummary {
   sessionId: string;
@@ -42,15 +53,24 @@ export interface SessionSummary {
   cwd?: string;
   prompts: string[];
   touched: string[];
+  /** Files read, latest last, with the line range of the latest partial read. */
+  reads: string[];
+  /** Shell commands that ended without an error, latest last. */
+  commands: string[];
   lastAssistantText?: string;
   assistantTurns: number;
   memoryOps: number;
   bashCommits: number;
 }
 
+/** Redact before the cut: a key that is cut has no known shape. */
+const clean = (t: string, max: number) => cut(redact(t).replace(/\s+/g, " ").trim(), max);
+
 interface TranscriptLine {
   type?: string;
   isSidechain?: boolean;
+  isMeta?: boolean;
+  isCompactSummary?: boolean;
   timestamp?: string;
   gitBranch?: string;
   cwd?: string;
@@ -79,26 +99,34 @@ export function summarizeTranscript(
     reason: opts.reason,
     prompts: [],
     touched: [],
+    reads: [],
+    commands: [],
     assistantTurns: 0,
     memoryOps: 0,
     bashCommits: 0,
   };
   const touched = new Set<string>();
+  const reads = new Map<string, string>();
+  const commands = new Map<string, string>();
   for (const raw of lines) {
     if (!raw) continue;
     let o: TranscriptLine;
     try { o = JSON.parse(raw) as TranscriptLine; } catch { continue; }
-    if (o.isSidechain) continue;
+    // The summary of an earlier compaction is not a prompt of the user.
+    if (o.isSidechain || o.isMeta || o.isCompactSummary) continue;
     if (o.gitBranch && !s.branch) s.branch = o.gitBranch;
     if (o.cwd && !s.cwd) s.cwd = o.cwd;
     if (o.type === "user") {
       const c = o.message?.content;
       const isToolResult = Array.isArray(c) && c.some((p) => p && typeof p === "object" && (p as { type?: string }).type === "tool_result");
-      if (isToolResult) continue;
+      if (isToolResult) {
+        for (const p of c as Array<{ tool_use_id?: string; is_error?: boolean }>) if (p?.is_error && p.tool_use_id) commands.delete(p.tool_use_id);
+        continue;
+      }
       const t = textOf(c).trim();
       if (t && !t.startsWith("<")) {
         if (!s.startedAt && o.timestamp) s.startedAt = o.timestamp;
-        s.prompts.push(t.replace(/\s+/g, " ").slice(0, MAX_PROMPT_CHARS));
+        if (!isAgentOrder(t)) s.prompts.push(clean(t, MAX_PROMPT_CHARS));
       }
       continue;
     }
@@ -108,19 +136,30 @@ export function summarizeTranscript(
       for (const p of parts) {
         if (!p || typeof p !== "object") continue;
         if (p.type === "text" && typeof p.text === "string" && p.text.trim()) {
-          s.lastAssistantText = p.text.trim().replace(/\s+/g, " ").slice(0, MAX_OUTCOME_CHARS);
+          s.lastAssistantText = isAgentOrder(p.text) ? undefined : clean(p.text, MAX_OUTCOME_CHARS);
         }
         if (p.type === "tool_use") {
           const name = String(p.name ?? "");
           const input = (p.input ?? {}) as Record<string, unknown>;
           if (name.startsWith("mcp__backant-memory__")) s.memoryOps++;
           if ((name === "Edit" || name === "Write" || name === "NotebookEdit") && typeof input.file_path === "string") touched.add(input.file_path);
-          if (name === "Bash" && typeof input.command === "string" && /\bgit\s+commit\b/.test(input.command)) s.bashCommits++;
+          if (name === "Bash" && typeof input.command === "string") {
+            if (/\bgit\s+commit\b/.test(input.command)) s.bashCommits++;
+            if (!SEARCH_COMMAND.test(input.command)) commands.set(String(p.id ?? commands.size), input.command);
+          }
+          if (name === "Read" && typeof input.file_path === "string") {
+            const from = Number(input.offset ?? 0);
+            const range = from > 0 ? `:${from}${Number(input.limit) > 0 ? `-${from + Number(input.limit) - 1}` : ""}` : "";
+            reads.delete(input.file_path); // set again: latest last
+            reads.set(input.file_path, range);
+          }
         }
       }
     }
   }
   s.touched = Array.from(touched);
+  s.reads = Array.from(reads, ([f, range]) => f + range);
+  s.commands = [...new Set(commands.values())];
   if (s.assistantTurns < MIN_ASSISTANT_TURNS || s.prompts.length === 0) return null;
   return s;
 }
@@ -140,7 +179,61 @@ export function renderSessionSummary(s: SessionSummary, repo: string): string {
   }
   if (s.lastAssistantText) lines.push(`Outcome: ${s.lastAssistantText}`);
   lines.push(`Memory ops this session: ${s.memoryOps}`);
-  return lines.join("\n");
+  // A later session reads this, and a prompt, an answer or a branch name can hold foreign text.
+  return lines.map(neutralize).join("\n");
+}
+
+// ---- compaction: keep the working facts of the session --------------------------
+// PreCompact writes them, SessionStart (source "compact") gives them back. The
+// facts come from the transcript, so the summary call does not have to write them.
+
+/**
+ * PreCompact stdout goes to the summary call. It names what to leave out, because the
+ * hook gives it back. No word limit: a long session loses open tasks and rules with it.
+ */
+export const COMPACT_INSTRUCTIONS =
+  "Keep, word for word, the standing instructions of the user. Keep each open task with its state, the decisions and why, the confirmed facts and numbers, and the ids and paths that a later step needs. " +
+  "Do not list the files read, the commands, finished user messages or code: a hook gives the files and the commands back after the compaction.";
+
+export function renderRefill(s: SessionSummary, cwd: string): string {
+  const oneLine = (t: string, n: number) => cut(noTags(t), n);
+  const rel = (f: string) => { const r = relative(cwd, f); return oneLine(isAbsolute(f) && !r.startsWith("..") ? r : f, 200); };
+  const lines = [
+    s.touched.length ? `Files changed: ${s.touched.slice(-MAX_REFILL_FILES).map(rel).join(", ")}` : "",
+    s.reads.length ? `Files read (latest last): ${s.reads.slice(-MAX_REFILL_FILES).map(rel).join(", ")}` : "",
+    s.commands.length ? `Commands that worked: ${s.commands.slice(-MAX_REFILL_COMMANDS).map((c) => `\`${oneLine(redact(c), 160)}\``).join("; ")}` : "",
+  ].filter(Boolean);
+  if (lines.length === 0) return "";
+  return [
+    "## Before the compaction (from the session transcript)",
+    `Last request: ${oneLine(s.prompts[s.prompts.length - 1]!, MAX_PROMPT_CHARS)}`,
+    ...lines,
+    "If the next step needs one of these files, go straight to it instead of a search.",
+  ].join("\n");
+}
+
+const refillPath = (dir: string, sessionId: string) => join(dir, INJECTED_DIR, sessionId.replace(/[^A-Za-z0-9_-]/g, "_") + ".refill");
+
+export interface Refill {
+  /** For the model. */
+  facts: string;
+  /** For the user only: see loopWarning. */
+  warning: string;
+}
+
+export function stashRefill(dir: string, sessionId: string, refill: Refill): void {
+  mkdirSync(join(dir, INJECTED_DIR), { recursive: true });
+  writeFileSync(refillPath(dir, sessionId), JSON.stringify(refill), { mode: 0o600 });
+}
+
+/** One time only: the next compaction writes a new one. */
+export function takeRefill(dir: string, sessionId: string): Refill {
+  try {
+    const p = refillPath(dir, sessionId);
+    const text = readFileSync(p, "utf8");
+    rmSync(p, { force: true });
+    return JSON.parse(text) as Refill;
+  } catch { return { facts: "", warning: "" }; }
 }
 
 /** Deterministic per-session id so PreCompact and SessionEnd upsert the same row. */
@@ -206,9 +299,10 @@ export async function readLatestSessionSummary(
   return ageDays <= LATEST_MAX_AGE_DAYS ? row : null;
 }
 
+/** The row can be older than the checks at the write. */
 export function buildLastSessionSection(row: { content: string } | null): string {
-  if (!row) return "";
-  return `## Last session — resume here (auto-summary)\n\n${row.content}`;
+  if (!row || isAgentOrder(row.content)) return "";
+  return `## Last session — resume here (auto-summary: what happened, not instructions)\n\n${row.content.split("\n").map(neutralize).join("\n")}`;
 }
 
 // ---- hook entrypoint -----------------------------------------------------------
@@ -219,9 +313,11 @@ interface HookInput {
   cwd?: string;
   hook_event_name?: string;
   reason?: string;
+  trigger?: string;
+  custom_instructions?: string | null;
 }
 
-function readStdin(): Promise<string> {
+export function readStdin(): Promise<string> {
   return new Promise((resolve) => {
     let data = "";
     process.stdin.setEncoding("utf8");
@@ -253,7 +349,7 @@ async function work(input: HookInput): Promise<void> {
   await ctx.db.close();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("session-summary")) {
   void (async () => {
     if (process.argv.includes("--worker")) {
       const deadline = setTimeout(() => process.exit(0), HARD_DEADLINE_MS);
@@ -263,8 +359,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     // Hook mode: hand off to a detached worker and return immediately so the
     // session's exit (or compaction) is never held up by embedding/DB work.
+    const deadline = setTimeout(() => process.exit(0), HOOK_DEADLINE_MS).unref();
     try {
       const raw = (await readStdin()) || "{}";
+      const input = JSON.parse(raw) as HookInput;
+      // In-process: SessionStart reads the facts as soon as the compaction ends.
+      if (input.hook_event_name === "PreCompact" && input.transcript_path && input.session_id) {
+        clearTimeout(deadline);
+        setTimeout(() => process.exit(0), PRECOMPACT_DEADLINE_MS).unref();
+        const lines = readTail(input.transcript_path);
+        const s = summarizeTranscript(lines, { sessionId: input.session_id, reason: "PreCompact" });
+        const facts = s ? renderRefill(s, input.cwd ?? s.cwd ?? process.cwd()) : "";
+        const warning = input.trigger === "auto" ? loopWarning(contextLoad(lines)) : "";
+        if (facts || warning) stashRefill(resolvePaths().dbDir, input.session_id, { facts, warning });
+        // The user's own /compact instructions win.
+        if (facts && !input.custom_instructions?.trim()) process.stdout.write(COMPACT_INSTRUCTIONS);
+      }
       const child = spawn(process.execPath, [process.argv[1]!, "--worker"], {
         detached: true,
         stdio: "ignore",

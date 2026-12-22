@@ -13,6 +13,10 @@ import { basename, dirname, join } from "node:path";
  */
 
 const MEMORY_PREFIX = "mcp__backant-memory__";
+const RECALL_MARKER = "## Memory recall —";
+/** One injected hit line of the prompt-recall hook, with its cited files. */
+const HIT_LINE = /^- \[\w+ · .*\([^()\s]+\)$/;
+const HIT_SOURCES = /src: ([^\]]+)\] \([^()\s]+\)$/;
 const DIGEST_MARKERS = ["## Project memory", "Handoff — resume here", "Last session — resume here"];
 
 export interface SessionUsage {
@@ -24,8 +28,31 @@ export interface SessionUsage {
   toolSearchMemory: number;
   sessionStartHook: boolean;
   digestInjected: boolean;
+  recall: RecallUse;
   firstTimestamp?: string;
 }
+
+/** What the prompt-recall hook put in the context, and what the agent did with it. */
+export interface RecallUse {
+  prompts: number;
+  chars: number;
+  hits: number;
+  /** Hits that cite a file the agent had not opened before the recall. */
+  citedNew: number;
+  /** Those hits where the agent opened a cited file after the recall. */
+  citedOpened: number;
+}
+
+const emptyRecall = (): RecallUse => ({ prompts: 0, chars: 0, hits: 0, citedNew: 0, citedOpened: 0 });
+
+/** Paths a tool call opens: the file argument, or the words of a shell command. */
+function openedPaths(input: any): string[] {
+  const file = input?.file_path ?? input?.notebook_path;
+  if (typeof file === "string") return [file];
+  return typeof input?.command === "string" ? input.command.split(/[\s"'`;|&()<>=]+/) : [];
+}
+
+const isSameFile = (cited: string, path: string): boolean => path === cited || path.endsWith("/" + cited);
 
 /** Pure: fold one transcript's JSONL lines into a session summary. */
 export function summarizeSessionLines(lines: Iterable<string>, project: string): SessionUsage {
@@ -38,8 +65,11 @@ export function summarizeSessionLines(lines: Iterable<string>, project: string):
     toolSearchMemory: 0,
     sessionStartHook: false,
     digestInjected: false,
+    recall: emptyRecall(),
   };
   let entrySeen = false;
+  const opened = new Set<string>();
+  let waiting: string[][] = [];
   for (const raw of lines) {
     if (!raw) continue;
     let o: any;
@@ -52,6 +82,24 @@ export function summarizeSessionLines(lines: Iterable<string>, project: string):
       if (DIGEST_MARKERS.some((m) => blob.includes(m))) s.digestInjected = true;
     }
     if (o.isSidechain) continue;
+    // A compaction removes the hits from the context: a later open is not their effect.
+    if (o.compactMetadata) { opened.clear(); waiting = []; }
+    if (att?.type === "hook_additional_context" && att.hookEvent === "UserPromptSubmit") {
+      for (const text of [att.content].flat().map(String).filter((t) => t.includes(RECALL_MARKER))) {
+        s.recall.prompts++;
+        s.recall.chars += text.length;
+        for (const line of text.split("\n").filter((l) => HIT_LINE.test(l))) {
+          s.recall.hits++;
+          const files = (HIT_SOURCES.exec(line)?.[1] ?? "").split(", ")
+            .map((f) => f.replace(/:\d+(-\d+)?$/, "").replace(/^\.\//, ""))
+            .filter((f) => /\.\w+$/.test(f) && !f.includes("://"));
+          if (!files.length || files.some((f) => [...opened].some((p) => isSameFile(f, p)))) continue;
+          s.recall.citedNew++;
+          waiting.push(files);
+        }
+      }
+      continue;
+    }
     if (o.type === "user") {
       const c = o.message?.content;
       const isToolResult = Array.isArray(c) && c.some((p: any) => p && p.type === "tool_result");
@@ -65,6 +113,11 @@ export function summarizeSessionLines(lines: Iterable<string>, project: string):
       for (const p of parts) {
         if (!p || p.type !== "tool_use") continue;
         const name = String(p.name ?? "");
+        const paths = openedPaths(p.input);
+        for (const x of paths) opened.add(x);
+        const left = waiting.filter((files) => !files.some((f) => paths.some((x) => isSameFile(f, x))));
+        s.recall.citedOpened += waiting.length - left.length;
+        waiting = left;
         if (name.startsWith(MEMORY_PREFIX)) {
           const short = name.slice(MEMORY_PREFIX.length);
           s.memoryCalls[short] = (s.memoryCalls[short] ?? 0) + 1;
@@ -96,6 +149,7 @@ export interface UsageReport {
   totalAssistantTurns: number;
   totalMemoryCalls: number;
   callsPer1kTurns: number;
+  recall: RecallUse;
   topProjects: Array<{ project: string; sessions: number; usedMemory: number }>;
 }
 
@@ -110,6 +164,7 @@ export function aggregateUsage(sessions: SessionUsage[], opts: { minTurns?: numb
   const rows = new Map<string, EntrypointRow>();
   const byName: Record<string, number> = {};
   const projects = new Map<string, { sessions: number; usedMemory: number }>();
+  const recall = emptyRecall();
   let turns = 0;
   let calls = 0;
   for (const s of kept) {
@@ -125,6 +180,7 @@ export function aggregateUsage(sessions: SessionUsage[], opts: { minTurns?: numb
     if (n > 0 && s.toolSearchMemory > 0) r.needededToolSearch++;
     rows.set(s.entrypoint, r);
     for (const [k, v] of Object.entries(s.memoryCalls)) byName[k] = (byName[k] ?? 0) + v;
+    for (const k of Object.keys(recall) as Array<keyof RecallUse>) recall[k] += s.recall[k];
     turns += s.assistantTurns;
     calls += n;
     const p = projects.get(s.project) ?? { sessions: 0, usedMemory: 0 };
@@ -140,6 +196,7 @@ export function aggregateUsage(sessions: SessionUsage[], opts: { minTurns?: numb
     totalAssistantTurns: turns,
     totalMemoryCalls: calls,
     callsPer1kTurns: turns > 0 ? (calls / turns) * 1000 : 0,
+    recall,
     topProjects: Array.from(projects.entries()).map(([project, v]) => ({ project, ...v })).sort((a, b) => b.sessions - a.sessions).slice(0, 10),
   };
 }
@@ -156,6 +213,11 @@ export function renderUsageReport(r: UsageReport, opts: { days?: number } = {}):
   out.push(`memory calls: ${r.totalMemoryCalls} over ${r.totalAssistantTurns} assistant turns → ${r.callsPer1kTurns.toFixed(1)} per 1k assistant turns`);
   const names = Object.entries(r.memoryCallsByName).sort((a, b) => b[1] - a[1]);
   if (names.length) out.push("by tool: " + names.map(([k, v]) => `${k}=${v}`).join(", "));
+  const { prompts, chars, hits, citedNew, citedOpened } = r.recall;
+  if (prompts > 0) {
+    out.push(`automatic recall: ${hits} hits on ${prompts} prompts, about ${Math.round(chars / 4000)}k tokens (4 characters for each token)`);
+    out.push(`  used: ${citedOpened} of ${citedNew} hits that cite a new file had that file opened before the next compaction; ${r.memoryCallsByName.memory_reinforce ?? 0} memories reinforced`);
+  }
   if (r.topProjects.length) {
     out.push("");
     out.push("top projects (sessions / used memory):");

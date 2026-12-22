@@ -2,6 +2,7 @@ import { isBusyError, type MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import { embeddingToJson } from "../../memory/embedding-util.js";
 import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/cache.js";
+import { isHostileRow } from "../../memory/neutralize.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
 import { buildTraceResults, traceInsertStatement } from "../../memory/recall-trace.js";
@@ -79,14 +80,16 @@ export interface CombineScoresInput {
   k: number;
 }
 
-const W_BM25    = 0.4;
-const W_COS     = 0.4;
+// The best keyword match always gets the full bm25 term, also when the match is
+// weak, so the cosine has the larger part.
+const W_BM25    = 0.3;
+const W_COS     = 0.6;
 const W_WGT     = 0.1;
 // verdict_boost term ACTIVE (spec §2.4): reinforce() raises verdict_boost on every
 // act-cite/dream-cite citation (a normal `UPDATE memory`, so change_seq advances and
 // recall_cache stays correct), giving the term a real, code-driven bump path. Recency
 // ceded half its coefficient to fund it. Full fusion:
-//   0.4·bm25 + 0.4·cos + 0.1·weight + 0.05·recency + 0.05·min(verdict_boost,5)/5.
+//   0.3·bm25 + 0.6·cos + 0.1·weight + 0.05·recency + 0.05·min(verdict_boost,5)/5.
 const W_REC     = 0.05;
 const W_VERDICT = 0.05;
 const VERDICT_BOOST_CAP = 5;
@@ -173,6 +176,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     tier,
     types,
     repo: deps.input.cross_repo ? "*" : repo,
+    k,
   });
   const currentSeq = await currentMemorySeq(deps.db);
   // Diagnostics (bypassCache) skip the cache READ so the full ranking is
@@ -181,7 +185,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   if (!deps.bypassCache) {
     const cached = await readCache(deps.db, key);
     if (cached && cached.memory_seq_at_recall === currentSeq) {
-      return (cached.result as RecallHit[]).slice(0, k);
+      // The entry can be older than the filter below.
+      return (cached.result as RecallHit[]).filter((h) => !isHostileRow(h)).slice(0, k);
     }
   }
 
@@ -234,7 +239,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
-    memoryRows = new Map(rows.map((r) => [r.id, r]));
+    // Dropped before the ranking, so a hostile row takes no place in the top k on any surface.
+    memoryRows = new Map(rows.filter((r) => !isHostileRow(r)).map((r) => [r.id, r]));
   }
 
   const nowMs = (deps.now ?? (() => new Date()))().getTime();
@@ -260,7 +266,12 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     last_reinforced: h.last_reinforced,
   }));
 
-  await writeCache(deps.db, key, top, currentSeq);
+  try {
+    await writeCache(deps.db, key, top, currentSeq);
+  } catch (err) {
+    // The cache is only a copy. A full disk must not hide the memories.
+    process.stderr.write(`[recall-cache] write failed, recall unaffected: ${(err as Error).message}\n`);
+  }
 
   const cycleId = deps.cycleId ?? UNTRACKED_CYCLE_ID;
   const timestamp = new Date().toISOString();
@@ -305,10 +316,18 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   return top;
 }
 
+// In a small store a function word that occurs in few rows gets a high bm25 score,
+// so "how do I ... when" pulls up rows about a different subject.
+const STOP_WORDS = new Set(
+  ("a an and are as at be been but by can could did do does for from had has have how i if in into is it its " +
+    "me my no not of on or our should so than that the their then there these they this to was we were what " +
+    "when where which who why will with would you your").split(" ")
+);
+
 function ftsQuery(cue: string): string {
-  return cue
-    .split(/\s+/)
-    .filter(Boolean)
+  const words = cue.split(/\s+/).filter(Boolean);
+  const content = words.filter((w) => !STOP_WORDS.has(w.toLowerCase().replace(/[?.,;:!()"']/g, "")));
+  return (content.length ? content : words)
     .map((w) => w.replace(/["']/g, ""))
     .map((w) => `"${w}"`)
     .join(" OR ");
