@@ -58,6 +58,8 @@ describe("recall repo scoping", () => {
     const ids = async (embedder: typeof fakeEmbedder) => (await recall({ db, embedder, input: { cue: "postal deliverability" } })).map((h) => h.id).sort();
     expect(await ids(down)).toEqual(["a"]);
     expect(await ids(fakeEmbedder)).toEqual(["a", "b"]); // the vectors add the second row again
+    // No row has these words. "No memories" would be a wrong answer: say that the model is down.
+    await expect(recall({ db, embedder: down, input: { cue: "invoice" } })).rejects.toThrow("fetch failed");
     await db.close();
   });
 

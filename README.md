@@ -113,7 +113,7 @@ backant-memory adopt --all      # they belong to the repo of this folder
 backant-memory forget stm_2026-01-31_1a2b3c4d
 ```
 
-`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when it fails. When Ollama is down `recall` searches with the words only and says so on stderr. Run them from inside the checkout the memory belongs to.
+`recall` and the list of `adopt` print one JSON object per line so they pipe into `jq` and `grep`, the others print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when it fails. When Ollama is down `recall` searches with the words only, says so on stderr, and fails only when no row has those words. Run them from inside the checkout the memory belongs to.
 
 ## Secrets
 

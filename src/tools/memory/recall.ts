@@ -191,10 +191,8 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   }
 
   // With no model the words alone still find most rows. A memory must not be lost because Ollama is down.
-  const queryJson = await deps.embedder.embed(deps.input.cue).then(embeddingToJson, (err: Error) => {
-    process.stderr.write(`[recall] no embedding, keyword search only: ${err.message}\n`);
-    return null;
-  });
+  let modelError: Error | undefined;
+  const queryJson = await deps.embedder.embed(deps.input.cue).then(embeddingToJson, (err: Error) => { modelError = err; return null; });
 
   const repoClause = deps.input.cross_repo ? "" : "AND m.repo = @repo";
   const tierClause = tier === "any" ? "" : "AND m.tier = @tier";
@@ -269,9 +267,15 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     last_reinforced: h.last_reinforced,
   }));
 
+  if (modelError) {
+    // "No memories" can be wrong here: the vectors could have found some.
+    if (!top.length) throw modelError;
+    process.stderr.write(`[recall] keyword search only: ${modelError.message}\n`);
+  }
+
   try {
     // A result of the words alone must not stay after Ollama is back.
-    if (queryJson !== null) await writeCache(deps.db, key, top, currentSeq);
+    if (!modelError) await writeCache(deps.db, key, top, currentSeq);
   } catch (err) {
     // The cache is only a copy. A full disk must not hide the memories.
     process.stderr.write(`[recall-cache] write failed, recall unaffected: ${(err as Error).message}\n`);

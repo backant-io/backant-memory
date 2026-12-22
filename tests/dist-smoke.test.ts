@@ -70,5 +70,5 @@ describe("dist smoke", () => {
       child.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // a new process on a loaded machine: this test is not about time
 });
