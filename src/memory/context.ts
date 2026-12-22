@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { openMemoryDb, type MemoryDb } from "./libsql-db.js";
+import { openMemoryDb, type MemoryDb, type OpenOpts } from "./libsql-db.js";
 import { deriveIdentity, readOrigin } from "./repo-identity.js";
 import { resolveConnection } from "./provision.js";
 import { assertEmbeddingModel } from "./embedding-consistency.js";
@@ -33,6 +33,8 @@ export async function buildMemoryContext(opts: {
   fetchImpl?: typeof fetch;
   /** Test/offline mode: open the local replica file only, skip remote sync. */
   forceLocal?: boolean;
+  /** Lock wait and retries (see FAIL_FAST); the store defaults when absent. */
+  busy?: Pick<OpenOpts, "busyTimeoutMs" | "busyRetries">;
 }): Promise<MemoryContext> {
   // undefined → derive from the workspace; explicit null → treat as no origin.
   const origin = opts.originUrl !== undefined ? opts.originUrl : readOrigin(opts.workspaceCwd);
@@ -57,6 +59,7 @@ export async function buildMemoryContext(opts: {
     syncUrl: opts.forceLocal ? undefined : conn.syncUrl,
     authToken: opts.forceLocal ? undefined : conn.authToken,
     syncIntervalSeconds: conn.syncUrl ? 30 : undefined,
+    ...opts.busy,
   });
 
   await assertEmbeddingModel(

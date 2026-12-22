@@ -1,5 +1,6 @@
 import { isHookEntry } from "./is-entry.js";
 import { clip } from "./clip.js";
+import { daemonGet } from "./daemon-get.js";
 import { readFileSync } from "node:fs";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -7,7 +8,7 @@ import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { taskStateRead } from "../tools/memory/task-state-read.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
-import type { MemoryDb } from "../memory/libsql-db.js";
+import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
 import { readLatestSessionSummary, buildLastSessionSection } from "./session-summary.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
@@ -180,18 +181,11 @@ if (isHookEntry("session-start-recall")) {
     try {
       const paths = resolvePaths();
       const token = readFileSync(paths.tokenPath, "utf8").trim();
-      const res = await fetch(
-        `http://127.0.0.1:${paths.port}/digest?cwd=${encodeURIComponent(cwd)}`,
-        { signal: AbortSignal.timeout(800), headers: { Authorization: `Bearer ${token}` } },
-      );
-      if (res.ok) {
-        const { digest } = (await res.json()) as { digest?: string };
-        if (digest) process.stdout.write(digest);
-        process.exit(0);
-      }
-      // Non-OK (e.g. 401/500) → fall through to the cold path.
+      const { digest } = await daemonGet<{ digest?: string }>(paths.port, `/digest?cwd=${encodeURIComponent(cwd)}`, token, 800);
+      if (digest) process.stdout.write(digest);
+      process.exit(0);
     } catch {
-      /* token unreadable or daemon down -> cold path */
+      /* token unreadable, daemon down or not OK (e.g. 401/500) -> cold path */
     }
 
     // Cold path: open the local replica directly and build the digest here.
@@ -202,6 +196,7 @@ if (isHookEntry("session-start-recall")) {
         embeddingModel: paths.embeddingModel,
         forceLocal: true,
         kairosHome: paths.home,
+        busy: FAIL_FAST,
       });
       const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
       const embedder = new Embedder({ client, model: paths.embeddingModel });

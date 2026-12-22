@@ -1,4 +1,4 @@
-import { createClient, type Client, type InArgs, type InValue } from "@libsql/client";
+import type { Client, InArgs, InValue } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { setFlagsFromString } from "node:v8";
@@ -36,7 +36,16 @@ export interface OpenOpts {
   repo?: string;
   /** How long a statement waits for another process's lock. Defaults to 2000. */
   busyTimeoutMs?: number;
+  /** Retries after BUSY. Defaults to 5. */
+  busyRetries?: number;
 }
+
+/**
+ * For the paths that a user waits for (hooks, daemon /digest and /recall). The
+ * driver is synchronous: a statement that waits for a lock stops the event loop,
+ * so no timer, not even the hook deadline, can fire. Give up soon.
+ */
+export const FAIL_FAST = { busyTimeoutMs: 100, busyRetries: 0 } as const;
 
 /**
  * SQLITE_BUSY, including "cannot commit transaction - SQL statements in
@@ -77,6 +86,10 @@ function getGc(): (() => void) | null {
 export async function openMemoryDb(opts: OpenOpts): Promise<MemoryDb> {
   mkdirSync(dirname(opts.localPath), { recursive: true });
 
+  // Loaded here, not at the top: the native driver costs more than the rest of a
+  // hook, and most hook runs (daemon up, Read, headless start) open no store. A
+  // missing or broken driver is then an error that the hook can catch.
+  const { createClient } = await import("@libsql/client");
   const busyTimeout = `PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 2000}`;
   const client = createClient({
     url: `file:${opts.localPath}`,
@@ -127,7 +140,7 @@ export async function openMemoryDb(opts: OpenOpts): Promise<MemoryDb> {
       } catch (err) {
         if (!isBusyError(err)) throw err;
         await freshConnection();
-        if (attempt >= BACKOFF_MS.length) throw err;
+        if (attempt >= (opts.busyRetries ?? BACKOFF_MS.length)) throw err;
         await new Promise((r) => setTimeout(r, BACKOFF_MS[attempt] * (0.5 + Math.random())));
       }
     }

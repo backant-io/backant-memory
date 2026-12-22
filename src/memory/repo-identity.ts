@@ -42,6 +42,7 @@ export function readOrigin(cwd: string): string | null {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1000, // synchronous: a git that hangs must not hold a hook or the daemon
     }).trim();
   } catch {
     return null;

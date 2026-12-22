@@ -5,7 +5,7 @@ import { isMemoryBackendReachable } from "../ollama/health.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { readOrigin, deriveIdentity } from "../memory/repo-identity.js";
 import type { MemoryServer } from "../server.js";
-import type { MemoryDb } from "../memory/libsql-db.js";
+import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 
 interface DaemonOptions {
   server: MemoryServer;
@@ -52,6 +52,7 @@ export async function startHttpDaemon(opts: DaemonOptions) {
             embeddingModel: opts.embeddingModel,
             forceLocal: true,
             kairosHome: opts.kairosHome,
+            busy: FAIL_FAST,
           });
           db = ctx.db;
           digestDbCache.set(key, db);

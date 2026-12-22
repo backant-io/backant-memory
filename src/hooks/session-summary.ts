@@ -33,6 +33,7 @@ const MAX_PROMPT_CHARS = 200;
 const MAX_OUTCOME_CHARS = 400;
 const MAX_TOUCHED = 12;
 const HARD_DEADLINE_MS = 30_000;
+const HOOK_DEADLINE_MS = 1400; // SessionEnd has 1.5 s
 const LATEST_MAX_AGE_DAYS = 21;
 
 export interface SessionSummary {
@@ -264,6 +265,7 @@ if (isHookEntry("session-summary")) {
     }
     // Hook mode: hand off to a detached worker and return immediately so the
     // session's exit (or compaction) is never held up by embedding/DB work.
+    setTimeout(() => process.exit(0), HOOK_DEADLINE_MS).unref();
     try {
       const raw = (await readStdin()) || "{}";
       const child = spawn(process.execPath, [process.argv[1]!, "--worker"], {

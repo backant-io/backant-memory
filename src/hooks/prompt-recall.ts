@@ -1,9 +1,11 @@
 import { isHookEntry } from "./is-entry.js";
 import { clip, cut } from "./clip.js";
+import { daemonGet } from "./daemon-get.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
+import { FAIL_FAST } from "../memory/libsql-db.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
@@ -213,17 +215,14 @@ if (isHookEntry("prompt-recall")) {
       // Warm path: daemon /recall (bearer required — it exposes memory content).
       try {
         const token = readFileSync(paths.tokenPath, "utf8").trim();
-        const url = `http://127.0.0.1:${paths.port}/recall?cwd=${encodeURIComponent(cwd)}&cue=${encodeURIComponent(cue)}&k=${K}&caller=prompt`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(WARM_BUDGET_MS), headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok) {
-          const j = (await res.json()) as { repo?: string; hits?: RecallHit[] };
-          hits = j.hits ?? [];
-          repo = j.repo ?? repo;
-        }
+        const path = `/recall?cwd=${encodeURIComponent(cwd)}&cue=${encodeURIComponent(cue)}&k=${K}&caller=prompt`;
+        const j = await daemonGet<{ repo?: string; hits?: RecallHit[] }>(paths.port, path, token, WARM_BUDGET_MS);
+        hits = j.hits ?? [];
+        repo = j.repo ?? repo;
       } catch { /* daemon down or slow → cold path */ }
 
       if (hits === null) {
-        const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
+        const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
         const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
         const embedder = new Embedder({ client, model: paths.embeddingModel });
         hits = await recall({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });

@@ -26,6 +26,7 @@ const MAX_PROMPT_CHARS = 300;
 const MAX_ANSWER_CHARS = 1500;
 const MIN_ANSWER_CHARS = 200;
 const MAX_SOURCES = 8;
+const HOOK_DEADLINE_MS = 2000;
 const FILE_RE = /(?:^|[\s`'"(\[⟦])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|mjs|cjs|jsx|rs|swift|py|go|rb|java|kt|md|json|toml|ya?ml|sh|sql|html|css))(?::(\d+)(?:[-–](\d+))?)?/g;
 
 /** File paths an answer cites, in order, deduplicated by path. */
@@ -108,6 +109,12 @@ async function work(input: StopInput): Promise<void> {
   await ctx.db.close();
 }
 
+/** One environment string is limited to 128 KB on Linux: a longer answer made the spawn fail and lost the row. */
+export function workerInput(input: StopInput): string {
+  const { session_id, cwd, stop_hook_active, last_assistant_message } = input;
+  return JSON.stringify({ session_id, cwd, stop_hook_active, last_assistant_message: last_assistant_message?.slice(0, 20_000) });
+}
+
 function readStdin(): Promise<string> {
   return new Promise((resolve) => {
     let d = "";
@@ -126,16 +133,16 @@ if (isHookEntry("capture")) {
       try { await work(JSON.parse(process.env.BACKANT_CAPTURE_INPUT ?? "{}") as StopInput); } catch { /* best-effort */ }
       process.exit(0);
     }
+    setTimeout(() => process.exit(0), HOOK_DEADLINE_MS).unref();
     try {
-      const raw = (await readStdin()) || "{}";
-      const input = JSON.parse(raw) as StopInput;
+      const input = JSON.parse((await readStdin()) || "{}") as StopInput;
       // PostToolUse: only note the path (fast, in-process), no worker.
       if (input.hook_event_name === "PostToolUse") {
         const p = touchedPath(input.cwd ?? process.cwd(), input.tool_name ?? "", input.tool_input ?? {});
         if (p) recordRead(resolvePaths().dbDir, input.session_id ?? "unknown", p);
         process.exit(0);
       }
-      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: raw } });
+      const child = spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, stdio: "ignore", env: { ...process.env, BACKANT_CAPTURE_INPUT: workerInput(input) } });
       child.unref();
     } catch { /* never fail the hook */ }
     process.exit(0);
