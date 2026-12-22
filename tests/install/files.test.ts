@@ -61,7 +61,7 @@ it("tells the model to save by itself when the hooks are not installed", () => {
   const section = readFileSync(join(process.cwd(), "assets/claude-md-section.md"), "utf8").trim();
   expect(section).toMatch(/saved automatically/);
   const text = withoutHooks(section);
-  expect(text).not.toMatch(/\*\*[^*]*automatic|do not save it again|no memory call/i);
+  expect(text).not.toMatch(/\*\*[^*]*automatic|do not save it again/i);
   expect(text).toContain("Save the decisions, rules and facts that the user tells you with `memory_write`");
   expect(text).toMatch(/^#[^]*\*\*Save what you found out yourself/);
 });

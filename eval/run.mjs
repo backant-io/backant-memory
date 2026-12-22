@@ -527,7 +527,11 @@ async function systemArm(name, store) {
     }
     // As a user gets them: the text that `install` writes to CLAUDE.md, and the own text of
     // Claude Code. Nobody tells the agent to save, so these two show if it saves by itself.
-    case "product": return { ...await systemArm("backant", store), append: readFileSync(join(ROOT, "assets", "claude-md-section.md"), "utf8") };
+    // The text is the one of the build under test (`--dist`), so an edit during a run changes nothing.
+    case "product": {
+      const text = [join(dist, "..", "assets"), join(ROOT, "assets")].map((d) => join(d, "claude-md-section.md")).find((f) => existsSync(f));
+      return { ...await systemArm("backant", store), append: readFileSync(text, "utf8") };
+    }
     // The same with the definitions of the nine tools in each model call (`alwaysLoad`, as `install` did up to 0.4.1).
     case "product-loaded": {
       const a = await systemArm("product", store);
