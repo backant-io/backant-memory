@@ -59,6 +59,28 @@ A row has `memory_calls`: the number of calls to the memory of that system. If a
 
 `eval/cloud/` runs the hill-climb on Grok cloud agents: `deploy-env.sh` saves the personal cloud environment (git identity from this checkout's git config, never committed), `GOAL.md` is the shared goal and protocol, `tracks.json` lists the tracks, `launch.sh` starts one cloud agent per track (skips `integrator` by default).
 
+## Code-change tasks
+
+`eval/tasks/code-change.jsonl` holds tasks that change code: 4 areas (flask, express), folds A, B and C. A task is a bug planted on the pinned commit (`edits`) or a request for a new behavior (`solution` is the reference change). A hidden test (`test`) grades the result. `fix` first proves that each test fails before the change and passes after it.
+
+```sh
+node eval/run.mjs fix --tasks eval/tasks/code-change.jsonl --preflight-only
+EVAL_AGENT=claude EVAL_MODEL=sonnet node eval/run.mjs fix --tasks eval/tasks/code-change.jsonl \
+  --systems none,auto --folds A,B,C --reps 3 --stores /tmp/fix-stores --out /tmp/fix/run.jsonl
+node eval/run.mjs curve --in /tmp/fix/run.jsonl
+node eval/run.mjs report --in /tmp/fix/run.jsonl --base none
+node eval/run.mjs steps --in /tmp/fix/run.jsonl.transcripts
+```
+
+Each run has its own temporary clone with one commit. The agent can edit only that clone, and its shell runs in the OS sandbox: no network, no writes outside the run directory, no access to the tasks, stores and results. Before the first run, `fix` starts one agent that tries to write, read and connect outside its clone, and stops if one try succeeds. `--probe-only` does only this. The hidden test runs the changed code in `sandbox-exec` with no IP network, writes only in the run directory, and a minimal environment, so `fix` needs macOS and `EVAL_AGENT=claude`. It also needs `uv` and `npm`: the dependencies go to `~/.cache/backant-memory-eval-deps` (or `--deps`), which must be a directory with mode 0700 and not a link.
+
+The arms of one task run at the same time. `--concurrency` is the number of runs at the same time (default 3). There is no research phase. A memory row with `recalled: false` has no recall trace (for example, the hook timed out under load) and is not valid.
+
+Limits, the same for each arm:
+
+- The Claude sandbox always permits writes in `/private/tmp/claude-<uid>`, so `fix` denies them and refuses a `TMPDIR` in it. Then the shell tool cannot write its own `cwd-*` file: a command that did its work can end with status 1.
+- Express tests that open a port fail in the sandbox, and some shell commands are refused (for example a variable before `pytest`). Agents use turns for this that a normal session does not use.
+
 Eval runner (fixed by the orchestrator; never mix numbers across agents/models/judges):
 - `EVAL_AGENT=grok` (default) runs `grok -p --output-format json --model $EVAL_MODEL`
 - `JUDGE_AGENT` / `JUDGE_MODEL` for the blind judge (prefer a different model from the answerer)
