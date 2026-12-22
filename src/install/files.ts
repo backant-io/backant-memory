@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 
 /** A JSON file of the user, {} when it is not there. The bare parse error does not name the file. */
@@ -17,9 +18,10 @@ export function readJson(path: string): any {
 export function replaceFile(path: string, text: string): void {
   const old = existsSync(path);
   const target = old ? realpathSync(path) : path; // a link into a dotfiles repo stays a link
-  const tmp = `${target}.backant-${process.pid}`;
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, text);
+    // Private from the start: the text can hold the login.
+    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
     if (old) chmodSync(tmp, statSync(target).mode & 0o777);
     renameSync(tmp, target);
   } catch (err) {

@@ -29,6 +29,11 @@ describe("the settings files of the user", () => {
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, "utf8")).toBe('{"a":1}');
     expect(statSync(real).mode & 0o777).toBe(0o600);
+    chmodSync(real, 0o644);
+    replaceFile(link, "{}");
+    expect(statSync(real).mode & 0o777).toBe(0o644);
+    replaceFile(join(d, "new.json"), "{}"); // ~/.claude.json holds the login
+    expect(statSync(join(d, "new.json")).mode & 0o777).toBe(0o600);
   });
 
   it("names the file that is not valid JSON", () => {
