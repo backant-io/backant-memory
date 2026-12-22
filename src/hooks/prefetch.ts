@@ -1,10 +1,10 @@
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, sep } from "node:path";
-import { redact } from "../memory/redact.js";
+import { redactFile } from "../memory/redact.js";
 import type { RecallHit } from "../tools/memory/recall.js";
 import { deniedFiles } from "./denied.js";
-import { SAFE_PATH } from "./safe-path.js";
 
 /**
  * Prefetch: give the agent the code that its prompt needs, together with the prompt.
@@ -32,9 +32,13 @@ const MIN_SIGNAL = 0.6;
 /** "commit this", "run the tests": fewer content words than this name a place only if a definition has their name. */
 const MIN_TERMS = 4;
 const GIT_TIMEOUT_MS = 2_000;
+const SLOW_LIMIT = 2;
+const SLOW_PAUSE_MS = 24 * 60 * 60 * 1000;
 
 const CODE_EXT = "ts tsx js jsx mjs cjs rs swift py go rb java kt c h cc cpp hpp cs php scala".split(" ");
 const CODE_FILE = new RegExp(`\\.(?:${CODE_EXT.join("|")})$`);
+/** No space and no quote: a file name is untrusted text. Brackets are for routes such as `app/(shop)/[id]/page.tsx`. */
+const SHOWN_PATH = /^[\w./@()[\]+$-]+$/;
 /** Tests, documents, third-party and built code are not the place of an answer. */
 const NOT_SOURCE = /(?:^|\/)(?:tests?|__tests__|specs?|docs?|examples?|benches|benchmarks?|benchsuite|fixtures?|testdata|vendor|third_party|node_modules|dist|build|fuzz)\/|(?:^|\/)(?:test_[^/]*|conftest\.py|[^/]*[._-](?:test|tests|spec|bench)\.[^/]+|tests?\.[^/]+)$|\.min\.js$|\.d\.ts$|(?:^|\/)(?:generated|__generated__)\/|\.generated\.|\.gen\.|\.pb\.\w+$|_pb2(?:_grpc)?\.py$/i;
 /** Rust keeps unit tests at the end of the source file. */
@@ -51,7 +55,7 @@ const STOP = new Set((
 export interface Definition { file: string; name: string; start: number; end: number; lines: string[]; words: string[][] }
 /** What the memory says about a file. `weight` is 1 for the best hit, 1/2 for the second, and so on. */
 export interface Cited { lines: number[]; weight: number }
-export interface Places { files: Array<{ file: string; score: number }>; signal: number; vague: boolean }
+export interface Places { files: Array<{ file: string; score: number }>; signal: number; vague: boolean; slow?: boolean }
 export const NO_PLACES: Places = { files: [], signal: 0, vague: true };
 
 const stem = (w: string) => (w.length > 5 ? w.replace(/(?:ing|ed|es|s)$/, "") : w.length > 4 ? w.replace(/s$/, "") : w);
@@ -142,17 +146,36 @@ export function rankDefinitions(prompt: string, defs: Definition[], cited: Map<s
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
+/** null: no result in time, or too much of it. */
+function git(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
     // An argument array and no shell: prompt text is only data for -e. A cut output is not a result.
     execFile("git", ["-c", "core.fsmonitor=false", "-c", "core.quotePath=false", ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 16 << 20, encoding: "utf8" },
-      (err, stdout) => resolve(err && typeof err.code !== "number" ? "" : stdout));
+      (err, stdout) => resolve(err && typeof err.code !== "number" ? null : stdout));
   });
 }
 
 /** The first search on a cold disk needs 2 s, later ones 0.1 s. Read the code at session start, in the background. */
 export function warmUp(cwd: string): void {
   spawn("git", ["-c", "core.fsmonitor=false", "grep", "-q", "-I", "-F", "-e", "\u0001", "--", ...CODE_EXT.map((e) => `*.${e}`)], { cwd, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+}
+
+/**
+ * A repo with some hundred MB of source is too large to search in 2 seconds, and each prompt
+ * would wait for nothing. After two slow prompts in a row, do not try again for a day.
+ */
+export function slowRepo(dir: string, cwd: string): { skip: boolean; record: (slow: boolean) => void } {
+  const file = join(dir, "slow-search", createHash("sha256").update(cwd).digest("hex").slice(0, 16));
+  let n = 0;
+  try { if (Date.now() - statSync(file).mtimeMs < SLOW_PAUSE_MS) n = Number(readFileSync(file, "utf8")) || 0; } catch { /* not slow until now */ }
+  return {
+    skip: n >= SLOW_LIMIT,
+    record(slow) {
+      try {
+        if (slow) { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, String(n + 1)); } else if (n) unlinkSync(file);
+      } catch { /* the next prompt tries again */ }
+    },
+  };
 }
 
 /** Source files that most probably hold the answer, best first. `signal` is 0 to about 2. */
@@ -166,9 +189,10 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
     git(cwd, ["ls-tree", "-r", "-l", "HEAD", "."]),
     git(cwd, ["grep", "--untracked", "-I", "-i", "-n", "-F", "--no-color", "-e", INLINE_TESTS, ...terms.flatMap((t) => ["-e", t]), "--", ...CODE_EXT.map((e) => `*.${e}`)]),
   ]);
-  const isSource = (f: string) => CODE_FILE.test(f) && !NOT_SOURCE.test(f) && SAFE_PATH.test(f);
+  if (grep === null) return { ...NO_PLACES, slow: true };
+  const isSource = (f: string) => CODE_FILE.test(f) && !NOT_SOURCE.test(f) && SHOWN_PATH.test(f);
   const size = new Map<string, number>();
-  for (const l of tree.split("\n")) {
+  for (const l of (tree ?? "").split("\n")) {
     const m = /^100\d+ blob \w+\s+(\d+)\t(.+)$/.exec(l);
     if (m && isSource(m[2]!)) size.set(m[2]!, Number(m[1]));
   }
@@ -234,7 +258,8 @@ function readInside(cwd: string, file: string, denied: (path: string) => boolean
     const p = realpathSync(join(root, file));
     const st = statSync(p);
     if (!p.startsWith(root + sep) || !st.isFile() || st.size > MAX_FILE_BYTES || denied(join(cwd, file)) || denied(p)) return null;
-    return readFileSync(p, "utf8");
+    // The full file, before a part is taken: a cut key block does not look like a key.
+    return redactFile(readFileSync(p, "utf8"));
   } catch { return null; }
 }
 
@@ -276,10 +301,7 @@ export function prefetch(cwd: string, prompt: string, places: Places, hits: Reca
   for (const { def, score } of ranked) {
     if (score < top.score * MIN_REL_SCORE || outline.length >= MAX_OUTLINE) break;
     if (isIn(before, def) || isIn(chosen, def)) continue;
-    const part = bestWindow(def, query);
-    const w = { ...part, lines: redact(part.lines.join("\n")).split("\n") };
-    // A key block became one line: the line numbers after it would be wrong.
-    if (w.lines.length !== part.lines.length) continue;
+    const w = bestWindow(def, query);
     const size = w.lines.reduce((a, l) => a + l.length + 5, 0);
     if (chosen.length < MAX_DEFS && chars + size <= room) { chosen.push(w); chars += size; }
     else outline.push(def);

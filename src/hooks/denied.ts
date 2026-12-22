@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gitCommonDir } from "../memory/repo-identity.js";
 
@@ -8,13 +9,17 @@ import { gitCommonDir } from "../memory/repo-identity.js";
  * these rules to its own tools and not to the program of a hook, so a hook that shows
  * file text must apply them. In doubt a rule covers more here than in Claude Code: the
  * agent can still try to read the file, and then Claude Code decides.
+ *
+ * ponytail: settings files only. A hook cannot see `--settings`, `--disallowedTools` or a
+ * policy helper; BACKANT_MEMORY_CODE=off is for these sessions.
  */
 const MANAGED = process.platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code";
+const MANAGED_PREFERENCES = "/Library/Managed Preferences";
 
 function denyRules(file: string): string[] {
-  let text: string;
-  try { text = readFileSync(file, "utf8"); } catch { return []; }
+  if (!existsSync(file)) return [];
   try {
+    const text = file.endsWith(".plist") ? execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8", timeout: 1000 }) : readFileSync(file, "utf8");
     const deny = JSON.parse(text)?.permissions?.deny;
     return Array.isArray(deny) ? deny.filter((r) => typeof r === "string") : [];
   } catch { return ["Read"]; } // The rules are there and cannot be read: show nothing.
@@ -22,34 +27,47 @@ function denyRules(file: string): string[] {
 
 const list = (dir: string): string[] => { try { return readdirSync(dir).map((f) => join(dir, f)); } catch { return []; } };
 
-/** gitignore wildcards for an absolute path; a pattern for a directory covers all below it. */
-function toRegExp(pattern: string): RegExp {
-  const parts = pattern.replace(/\/+$/, "").split(/(\*\*\/|\*\*|\*|\?|\[[^\]/]*\])/);
-  const any: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*" };
-  return new RegExp(`^${parts.map((p, i) => (i % 2 ? any[p] ?? "[^/]" : p.replace(/[\\^$.|?*+(){}[\]]/g, "\\$&"))).join("")}(?:/.*)?$`, "i");
+/** `root` is the name of a folder as it is on the disk, `glob` is the part that comes from the rule. */
+interface Pattern { root: string; glob: string }
+
+const literal = (s: string) => s.replace(/[\\^$.|?*+(){}[\]]/g, "\\$&");
+
+/** gitignore wildcards; a pattern for a directory covers all below it. */
+function toRegExp({ root, glob }: Pattern): RegExp {
+  const parts = glob.replace(/\/+$/, "").split(/(\\.|\*\*\/|\*\*|\*|\?|\[[^\]/]*\])/);
+  const wild = (p: string) => ({ "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" })[p]
+    // `app/[id]/x.ts`: a set of characters for gitignore, but mostly the name of a folder.
+    ?? (p.startsWith("[") ? `(?:[^/]|${literal(p)})` : literal(p.slice(1)));
+  return new RegExp(`^${literal(root)}${parts.map((p, i) => (i % 2 ? wild(p) : literal(p))).join("")}(?:/.*)?$`, "i");
 }
 
 /** The same pattern with the links in its fixed first part resolved. */
-function resolved(pattern: string): string[] {
-  const wild = pattern.search(/[*?[]/);
-  const fixed = wild < 0 ? pattern : pattern.slice(0, pattern.lastIndexOf("/", wild));
-  try { return [pattern, realpathSync(fixed || "/").replace(/\/$/, "") + pattern.slice(fixed.length)]; } catch { return [pattern]; }
+function resolved(root: string, glob: string): Pattern[] {
+  // First read `[` as a part of a name: when that folder is not there, it is a wildcard.
+  for (const wild of [/[*?\\]/, /[*?[\\]/]) {
+    const i = glob.search(wild);
+    const at = i < 0 ? glob.length : glob.lastIndexOf("/", i);
+    try { return [{ root, glob }, { root: realpathSync(root + glob.slice(0, at) || "/").replace(/\/$/, ""), glob: glob.slice(at) }]; } catch { /* not there */ }
+  }
+  return [{ root, glob }];
 }
 
-/** Absolute patterns of a rule. `roots` are the places that a leading `/` can stand for. */
-function patterns(rule: string, roots: string[]): string[] {
-  if (rule === "*" || rule === "Read") return ["/**"];
+/** `roots` are the places that a leading `/` can stand for. */
+function patterns(rule: string, roots: string[]): Pattern[] {
+  if (rule === "*" || rule === "Read") return [{ root: "", glob: "/**" }];
   const p = /^Read\((.+)\)$/s.exec(rule.trim())?.[1]?.trim();
   // `!` opens a file again: not applied, so that file stays closed here.
   if (!p || p.startsWith("!")) return [];
-  if (p.startsWith("//")) return resolved(p.slice(1));
-  if (p.startsWith("~/")) return resolved(homedir() + p.slice(1));
-  if (p.startsWith("/")) return roots.flatMap((r) => resolved(r + p));
-  return [`/**/${p.replace(/^(?:\.\/)+/, "")}`];
+  if (p.startsWith("//")) return resolved("", p.slice(1));
+  if (p.startsWith("~/")) return resolved(homedir(), p.slice(1));
+  if (p.startsWith("/")) return roots.flatMap((r) => resolved(r, p));
+  return [{ root: "", glob: `/**/${p.replace(/^(?:\.\/)+/, "")}` }];
 }
 
 /** Says if the text of a file must not be shown. Give it the path and the path with all links resolved. */
 export function deniedFiles(cwd: string): (path: string) => boolean {
+  // Other places for the rules and other paths, and no test on that system: show nothing.
+  if (process.platform === "win32") return () => true;
   const project = process.env.CLAUDE_PROJECT_DIR || cwd;
   const user = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const common = gitCommonDir(cwd);
@@ -57,9 +75,13 @@ export function deniedFiles(cwd: string): (path: string) => boolean {
   for (let d = resolve(cwd); ; d = dirname(d)) { dirs.add(d); if (d === dirname(d)) break; }
   const found = [
     ...denyRules(join(user, "settings.json")).flatMap((r) => patterns(r, [user])),
-    ...[join(MANAGED, "managed-settings.json"), ...list(join(MANAGED, "managed-settings.d"))].flatMap(denyRules).flatMap((r) => patterns(r, [project])),
+    ...[
+      join(user, "remote-settings.json"), // what the organization sets on claude.ai
+      join(MANAGED, "managed-settings.json"), ...list(join(MANAGED, "managed-settings.d")),
+      ...[MANAGED_PREFERENCES, join(MANAGED_PREFERENCES, userInfo().username)].map((d) => join(d, "com.anthropic.claudecode.plist")),
+    ].flatMap(denyRules).flatMap((r) => patterns(r, [project])),
     ...[...dirs].flatMap((d) => ["settings.json", "settings.local.json"].flatMap((f) => denyRules(join(d, ".claude", f))).flatMap((r) => patterns(r, [d, project]))),
   ];
-  const all = [...new Set(found)].map(toRegExp);
+  const all = found.map(toRegExp);
   return (path) => all.some((re) => re.test(path));
 }

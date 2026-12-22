@@ -119,7 +119,7 @@ backant-memory forget stm_2026-01-31_1a2b3c4d
 
 Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
 
-The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`.
+The code that the prompt hook adds comes from source files that git tracks or would track, so everything in your `.gitignore` stays out of it. Files that you closed with a `Read(...)` rule in `permissions.deny` of your Claude Code settings stay out as well, and a secret inside the code shows as `[redacted]`. A hook only sees the rules in your settings files, so for a session with rules on the command line (`--disallowedTools` or `--settings`) set `BACKANT_MEMORY_CODE=off` and you get the recall only.
 
 `backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
@@ -167,6 +167,7 @@ Everything is optional and read from the environment.
 | `BACKANT_MEMORY_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama; falls back to `KAIROS_OLLAMA_URL` |
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
 | `BACKANT_MEMORY_TOOLS` | `core` for stdio, `full` for http | tool profile |
+| `BACKANT_MEMORY_CODE` | `on` | `off` leaves the current code out of the prompt and keeps the recall; in a repository with a few hundred MB of source the hook pauses the code for a day by itself after two slow searches |
 | `BACKANT_MEMORY_DB` | unset | `serve` only: pin one store file and skip repo resolution |
 
 A store remembers the embedding model it was built with and refuses a different one, so vector recall stays consistent across devices. Embeddings are computed on your machine through Ollama and the store is a SQLite file under your home directory.

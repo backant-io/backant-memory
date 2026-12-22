@@ -10,7 +10,7 @@ import { redact } from "../memory/redact.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
-import { findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, prefetch } from "./prefetch.js";
+import { findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, prefetch, slowRepo } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 
@@ -264,7 +264,8 @@ if (isHookEntry("prompt-recall")) {
 
       // Both searches run at the same time: on a cold disk git alone can need more than a second.
       let places = NO_PLACES;
-      const located = findPlaces(cwd, cue).then((p) => { places = p; });
+      const repoSearch = slowRepo(paths.dbDir, cwd);
+      const located = process.env.BACKANT_MEMORY_CODE === "off" || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then((p) => { places = p; repoSearch.record(!!p.slow); });
       const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
         const fresh = checkStale(cwd, hits.filter((h) => !seen.has(h.id)));
         // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.

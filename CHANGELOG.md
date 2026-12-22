@@ -16,7 +16,8 @@ Changes:
 - The list of the nine tools, which each session and subagent loads, is 41% smaller: 7,636 to 4,497 characters. Names and parameters are the same.
 - `memory_graph` propose works without `dream_source_id`. Before, it failed with a database error. `procedure` and `memory_graph` name the fields that a call omits.
 - The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
-- The code in the prompt follows your `Read(...)` rules in `permissions.deny` (user, project, local and managed settings), and a secret in it becomes `[redacted]`.
+- The code in the prompt follows your `Read(...)` rules in `permissions.deny` (user, project, local and managed settings), and a secret in it becomes `[redacted]`. `BACKANT_MEMORY_CODE=off` switches the code off.
+- In a repository that is too large to search in 2 seconds the prompt hook leaves the code out for a day after two slow prompts.
 - A PreToolUse hook on the Agent tool gives a subagent the recall and the code for its own prompt.
 - The session-start digest shows at most 6 rows of 300 characters. Headless sessions (`claude -p`, the Agent SDK) get only the handoff brief.
 - No recall for text that Claude Code sends as a prompt: the end of a background task, a subagent report, a shell command. In one real store these were two of three recalls.
