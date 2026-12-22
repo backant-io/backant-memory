@@ -98,6 +98,7 @@ program.command("install")
     console.log(status === "already_running" || status === "started"
       ? `embeddings: ready (${model} at ${url})`
       : `embeddings: NOT ready. ${reason}\nThe memory works without them, but it finds entries by their words only, not by their meaning. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
+    if (opts.hook) console.log("next: 'backant-memory backfill' counts what you told Claude Code in the last 30 days, and with --write it saves that, so the memory is not empty at the start");
   });
 
 program.command("backfill")
