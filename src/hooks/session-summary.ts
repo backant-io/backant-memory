@@ -63,11 +63,8 @@ export interface SessionSummary {
   bashCommits: number;
 }
 
-/**
- * A later session reads this text, and a prompt or an answer can quote a web page or a
- * log. Redact before the cut: a key that is cut has no known shape.
- */
-const clean = (t: string, max: number) => cut(neutralize(redact(t)), max);
+/** Redact before the cut: a key that is cut has no known shape. */
+const clean = (t: string, max: number) => cut(redact(t).replace(/\s+/g, " ").trim(), max);
 
 interface TranscriptLine {
   type?: string;
@@ -182,7 +179,8 @@ export function renderSessionSummary(s: SessionSummary, repo: string): string {
   }
   if (s.lastAssistantText) lines.push(`Outcome: ${s.lastAssistantText}`);
   lines.push(`Memory ops this session: ${s.memoryOps}`);
-  return lines.join("\n");
+  // A later session reads this, and a prompt, an answer or a branch name can hold foreign text.
+  return lines.map(neutralize).join("\n");
 }
 
 // ---- compaction: keep the working facts of the session --------------------------

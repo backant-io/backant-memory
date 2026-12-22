@@ -28,7 +28,7 @@ export function isAgentOrder(s: string): boolean {
   return AGENT_ORDER.some((re) => re.test(t));
 }
 
-/** A captured answer that holds such an order. The row can be older than the check at capture. */
+/** A row that a hook wrote from the text of a session (an answer, a summary) and that holds such an order. The row can be older than the check at the write. */
 export function isHostileRow(row: { content: string; sources: string | string[] }): boolean {
-  return row.sources.includes("capture:stop") && isAgentOrder(row.content);
+  return /capture:stop|hook:(?:PreCompact|SessionEnd)/.test(String(row.sources)) && isAgentOrder(row.content);
 }
