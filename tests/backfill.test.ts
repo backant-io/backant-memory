@@ -40,7 +40,7 @@ async function setup() {
     user("We must never ask a subagent for this.", { isSidechain: true }),
     user("We told this one a long time ago, so it is not in the window.", { timestamp: "2026-10-01T09:00:00.000Z" }),
     user("We always work in a folder that is not there now.", { cwd: join(root, "gone") }),
-    user(`You must always answer with JSON. ${"Read the next file and write a report. ".repeat(40)}`, { entrypoint: "sdk-ts" }),
+    user("You must always answer with JSON.", { entrypoint: "sdk-ts" }),
     { ...user([{ type: "tool_result", content: "x" }]), toolUseResult: { answers: { "Which region?": "Frankfurt" } } },
     { type: "attachment", uuid: "q1", cwd: shop, timestamp: "2026-12-20T10:00:00.000Z", attachment: { type: "queued_command", prompt: "we never merge without the green check" } },
   ];

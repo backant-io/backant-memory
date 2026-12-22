@@ -343,9 +343,9 @@ describe("combineScores", () => {
   // SHIPPED weights — mirror the live constants in recall.ts. The verdict term is
   // ACTIVE (W_VERDICT=0.05, recency ceded half its coefficient to 0.05) now that
   // reinforce bumps verdict_boost on every act-cite/dream-cite citation. These are
-  // the fusion recall() actually ships: 0.3·bm25 + 0.6·cos + 0.1·weight
+  // the fusion recall() actually ships: 0.3·bm25 + 1.2·cos + 0.1·weight
   // + 0.05·recency + 0.05·min(verdict_boost,5)/5.
-  const weights = { bm25: 0.3, cos: 0.6, weight: 0.1, recency: 0.05, verdict: 0.05 };
+  const weights = { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 };
   const nowMs = new Date("2026-05-13T00:00:00Z").getTime();
   const recencyDecayMs = 1000 * 60 * 60 * 24 * 30;
 
@@ -384,8 +384,8 @@ describe("combineScores", () => {
     expect(r[0].id).toBe("a");
     // SHIPPED fusion (verdict active at 0.05, recency ceded to 0.05):
     // cos = 1 - 0.2 = 0.8; bm25 = 0; weight = 1; recency = 1; verdict_boost = 0
-    // total = 0.3*0 + 0.6*0.8 + 0.1*1 + 0.05*1 + 0.05*(min(0,5)/5) = 0.48 + 0.1 + 0.05 = 0.63
-    expect(r[0].score).toBeCloseTo(0.63, 4);
+    // total = 0.3*0 + 1.2*0.8 + 0.1*1 + 0.05*1 + 0.05*(min(0,5)/5) = 0.96 + 0.1 + 0.05 = 1.11
+    expect(r[0].score).toBeCloseTo(1.11, 4);
   });
 
   it("ranks higher weight above lower weight when other scores match", () => {
@@ -507,7 +507,7 @@ describe("combineScores", () => {
       }]]),
       // SHIPPED weights (verdict active at 0.05, recency ceded to 0.05) — this is
       // what recall_trace records, so it must mirror recall.ts's live constants.
-      weights: { bm25: 0.3, cos: 0.6, weight: 0.1, recency: 0.05, verdict: 0.05 },
+      weights: { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 },
       nowMs: new Date("2026-05-13T00:00:00Z").getTime(),
       recencyDecayMs: 1000 * 60 * 60 * 24 * 30,
       k: 10,
@@ -515,18 +515,18 @@ describe("combineScores", () => {
     expect(r).toHaveLength(1);
     // breakdown stores the WEIGHTED contribution (what moved the rank):
     // cos = 1 - 0.2 = 0.8, bm25 = 0, weight = 1, recency = 1, verdict_boost = 0
-    expect(r[0].breakdown.cos).toBeCloseTo(0.48, 4);      // 0.6 * 0.8
+    expect(r[0].breakdown.cos).toBeCloseTo(0.96, 4);      // 1.2 * 0.8
     expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);        // 0.3 * 0
     expect(r[0].breakdown.weight).toBeCloseTo(0.1, 4);    // 0.1 * 1
     expect(r[0].breakdown.recency).toBeCloseTo(0.05, 4);  // 0.05 * 1
     expect(r[0].breakdown.verdict).toBeCloseTo(0, 4);     // 0.05 * (min(0,5)/5)
-    expect(r[0].score).toBeCloseTo(0.63, 4);
+    expect(r[0].score).toBeCloseTo(1.11, 4);
   });
 });
 
 describe("combineScoresWithBreakdown — verdict term", () => {
   // SHIPPED weights — mirror recall.ts. verdict active at 0.05; recency ceded to 0.05.
-  const weights = { bm25: 0.3, cos: 0.6, weight: 0.1, recency: 0.05, verdict: 0.05 };
+  const weights = { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 };
   const nowMs = new Date("2026-05-13T00:00:00Z").getTime();
   const recencyDecayMs = 1000 * 60 * 60 * 24 * 30;
 
@@ -558,7 +558,7 @@ describe("combineScoresWithBreakdown — verdict term", () => {
     // SHIPPED fusion: cos = 1 - 0.2 = 0.8; bm25 = 0; weight = 1; recency = 1;
     // verdict term value = min(5,5)/5 = 1, weighted at the active W_VERDICT=0.05.
     expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);      // 0.3 * 0
-    expect(r[0].breakdown.cos).toBeCloseTo(0.48, 4);    // 0.6 * 0.8
+    expect(r[0].breakdown.cos).toBeCloseTo(0.96, 4);    // 1.2 * 0.8
     expect(r[0].breakdown.weight).toBeCloseTo(0.1, 4);  // 0.1 * 1
     expect(r[0].breakdown.recency).toBeCloseTo(0.05, 4); // 0.05 * 1
     // The verdict field equals W_VERDICT*min(boost,5)/5 = 0.05*1 now that the
@@ -567,7 +567,7 @@ describe("combineScoresWithBreakdown — verdict term", () => {
     const b = r[0].breakdown;
     const sum = b.bm25 + b.cos + b.weight + b.recency + b.verdict;
     expect(sum).toBeCloseTo(r[0].score, 6); // breakdown sums to the fused score
-    expect(r[0].score).toBeCloseTo(0.68, 4); // 0.48 + 0.1 + 0.05 + 0.05
+    expect(r[0].score).toBeCloseTo(1.16, 4); // 0.96 + 0.1 + 0.05 + 0.05
   });
 
   it("caps the verdict component at 5 (boost of 10 == boost of 5)", async () => {

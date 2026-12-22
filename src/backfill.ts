@@ -29,7 +29,8 @@ async function toldIn(file: string, from: string, seen: Set<string>): Promise<To
     if (!raw.includes('"type":"user"') && !raw.includes('"queued_command"')) continue;
     let l: Line;
     try { l = JSON.parse(raw) as Line; } catch { continue; }
-    if (l.isMeta || l.isSidechain || l.isCompactSummary || !l.cwd || !l.timestamp || l.timestamp < from) continue;
+    // In a session with no person (claude -p, the Agent SDK) a program wrote the prompts.
+    if (l.entrypoint?.startsWith("sdk") || l.isMeta || l.isSidechain || l.isCompactSummary || !l.cwd || !l.timestamp || l.timestamp < from) continue;
     if (!l.uuid || seen.has(l.uuid)) continue;
     seen.add(l.uuid);
     const add = (text: string, event: string) => told.push({ cwd: l.cwd!, at: l.timestamp!, text, event });
@@ -37,7 +38,7 @@ async function toldIn(file: string, from: string, seen: Set<string>): Promise<To
     // A message that the user typed during a turn is an attachment.
     const prompt = l.type === "user" ? textOf(l.message?.content) : l.attachment?.type === "queued_command" ? textOf(l.attachment.prompt) : "";
     if (!prompt || prompt.startsWith("/") || prompt.startsWith("!") || isAutomatic(prompt)) continue;
-    const text = lastingStatement(redact(prompt), (l.entrypoint ?? "").startsWith("sdk"));
+    const text = lastingStatement(redact(prompt));
     if (text) add(text, "UserPromptSubmit");
   }
   return told;

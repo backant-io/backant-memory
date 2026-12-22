@@ -6,13 +6,16 @@ Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on
 
 Upgrade notes:
 
-- Run `backant-memory install` after the update. It adds the new PreToolUse hook, and with `BACKANT_MEMORY_HOME` set it gives this folder to the service.
+- Run `backant-memory install` after the update. It adds the new PreToolUse and PostToolUse hooks, and with `BACKANT_MEMORY_HOME` set it gives this folder to the service.
 - `serve`, the shell verbs and `install` now use `BACKANT_MEMORY_HOME`. 0.4.1 ignored it and wrote to `~/.claude/kairos/memory`. If you set this variable, the rows from before do not show until you move them: see "Move your memories to another data home" in the README.
 - Each repo without a github.com origin has its own memory. In 0.4.1 all of them shared one, and each saw the rows of the others. Old rows go to the repo that their sources name with a full path. The others stay in the store and do not show: `backant-memory adopt` lists them, `backant-memory adopt --all` or `adopt <id>` gives them to the repo of the folder.
 - A github.com remote with a user name or token in the URL, with `http://` or with a trailing slash is now `owner/repo`. Rows that 0.4.1 wrote for such a checkout stay in `ns-__local__.db`, and `adopt` copies them.
 
+- `backant-memory backfill --write` saves what you told Claude Code in the sessions of the last 30 days, so the new recall of your own words has something to find on the first day.
+
 Changes:
 
+- What you tell your agent is saved by the prompt hook, word for word: decisions, rules and facts, and your answers to its questions (AskUserQuestion). Before, the agent had to decide to save it, and in our test it saved 13 of 20 facts. A later session gets them back with date and time, in places of their own, and a later message replaces an earlier one. `BACKANT_MEMORY_SAID=off` switches this off. A headless prompt of more than 1,000 characters is not saved, because a program wrote it.
 - The list of the nine tools, which each session and subagent loads, is 41% smaller: 7,636 to 4,497 characters. Names and parameters are the same.
 - `memory_graph` propose works without `dream_source_id`. Before, it failed with a database error. `procedure` and `memory_graph` name the fields that a call omits.
 - The prompt hook also adds the current code that a prompt is about: up to 8 functions from the working tree and the places of the functions they call, at most 9,900 characters together with the recall. Two git calls and a ranking select it, no model and no index. A prompt that is not about code in the repo gets none.
@@ -27,7 +30,7 @@ Changes:
 - Recall says which cited lines changed since the row was written.
 - Secrets are redacted before a text is stored or embedded. `backant-memory forget <id>` or `forget --match "<text>"` deletes rows for good, also in the store that 0.4.1 shared between repos.
 - `usage` reports the tokens of the automatic recall and how many cited files were then opened.
-- The recall ranking gives the cosine the larger weight (0.6) and leaves function words out of the keyword query.
+- The recall finds more of what a prompt needs: the cue has the question form that the embedding model was trained with, the cosine has the largest weight (1.2), an episode gets no bonus for its surprise weight, function words are not in the keyword query, and a prompt shows only entries above a limit. In 200 real prompts with labelled entries it found 94% of the entries that the agent had to know (before 74%) with 19% fewer characters.
 - `doctor` checks each hook event, its file and double entries, and the data home of the service. An update keeps the port and the data home of the service.
 - Recall on each prompt shows up to 900 characters and 3 cited files per hit.
 - `install --compact-window <tokens>` sets `autoCompactWindow` in the Claude Code settings. It refuses a window smaller than two times the fixed part of your newest sessions.
