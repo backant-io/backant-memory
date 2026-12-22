@@ -1,7 +1,7 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import type { ProcedureContent } from "../../memory/types.js";
-import { embeddingToJson } from "../../memory/embedding-util.js";
+import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import { insertWithFreshLtmId } from "../../memory/ltm-id.js";
 import { embeddingTextFor, serializeProcedure } from "../../memory/procedure-content.js";
@@ -65,7 +65,7 @@ export async function procedurePropose(deps: ProcedureProposeDeps): Promise<{ id
     success_rate: null,
   };
   const contentJson = serializeProcedure(content);
-  const embJson = embeddingToJson(await deps.embedder.embed(embeddingTextFor(content)));
+  const vector = await vectorForSave(deps.db, deps.embedder, embeddingTextFor(content));
 
   // Repo-scoped id + retry on PK conflict (kairos#28): the owner-namespace db
   // holds many repos and memory.id is global.
@@ -75,8 +75,8 @@ export async function procedurePropose(deps: ProcedureProposeDeps): Promise<{ id
         sql: `INSERT INTO memory
                 (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                  dream_citations, act_citations, revision_count, embedding)
-              VALUES (?, ?, 'ltm', 'procedure', ?, ?, 1.0, ?, ?, 0, 0, 0, vector32(?))`,
-        args: [id, repo, contentJson, JSON.stringify(deps.input.sources), now, now, embJson],
+              VALUES (?, ?, 'ltm', 'procedure', ?, ?, 1.0, ?, ?, 0, 0, 0, ${vector.sql})`,
+        args: [id, repo, contentJson, JSON.stringify(deps.input.sources), now, now, ...vector.args],
       },
       {
         sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)",

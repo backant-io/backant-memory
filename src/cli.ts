@@ -97,7 +97,7 @@ program.command("install")
     const { status, reason } = await ensureEmbeddings({ url, model, log: console.log });
     console.log(status === "already_running" || status === "started"
       ? `embeddings: ready (${model} at ${url})`
-      : `embeddings: NOT ready. ${reason}\nThe code in the prompt and the search by words work without them, but nothing new can be saved. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
+      : `embeddings: NOT ready. ${reason}\nThe memory works without them, but it finds entries by their words only, not by their meaning. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
   });
 
 program.command("uninstall").action(async () => {

@@ -18,7 +18,7 @@ backant-memory install
 
 Open Claude Code in any git repository and the memory tools are there. `install` is safe to run again and running it again repairs whatever drifted.
 
-You need Node 20 or newer and Ollama, which computes the embeddings on your machine. If Ollama already runs it is used as it is, and otherwise `install` starts it in Docker for you. The first `install` also downloads the embedding model (about 640 MB). When Ollama is down your agent still finds memories by their words. On macOS an always-on service keeps the recall fast, and on Linux `install` sets up the same hooks and tools and each hook opens the store itself. For other agents see [Other agents](#other-agents).
+You need Node 20 or newer and Ollama, which computes the embeddings on your machine. If Ollama already runs it is used as it is, and otherwise `install` starts it in Docker for you. The first `install` also downloads the embedding model (about 640 MB). When Ollama is down your agent still saves memories and finds them by their words, and the next save with Ollama adds what is missing. On macOS an always-on service keeps the recall fast, and on Linux `install` sets up the same hooks and tools and each hook opens the store itself. For other agents see [Other agents](#other-agents).
 
 ## What happens in a session
 

@@ -35,7 +35,7 @@ Changes:
 - `install` downloads the embedding model when Ollama does not have it, and the service checks it. Before, nothing did, and each save of a new user failed with a 404 until they pulled the model by hand.
 - `install` works on Linux: hooks, skill and MCP server, with no always-on service. Before, it stopped at `launchctl` and registered nothing.
 - `doctor` checks Ollama and the embedding model. The service uses `BACKANT_MEMORY_OLLAMA_URL` too.
-- When Ollama is down, recall finds rows by their words, and the session summary is saved. Before, both were lost.
+- When Ollama is down, each kind of memory is saved and recall finds it by its words. The next save with Ollama adds the missing vectors. Before, the save failed, the recall was empty and the session summary was lost.
 - A local Ollama is used as it is; Docker is only necessary to start one.
 - The daemon no longer stops after its first `/digest` request.
 - The digest is no longer empty when the active `task_state` has no `touched` list.

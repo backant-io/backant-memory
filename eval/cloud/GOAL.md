@@ -14,7 +14,7 @@ backant-memory gives Claude Code a memory across sessions. The question we measu
 
 Task sets (public repos, pinned commits, cloned to eval/.repos by `prepare`):
 - DEV: eval/tasks/public-dev.jsonl. Use it for all hill-climbing.
-- TEST: eval/tasks/public-test.jsonl. SEALED. Only the integrator runs it, only to confirm a candidate, never to choose between variants.
+- TEST: eval/tasks/public-test.jsonl. It was opened one time on 2026-12-22 for the 0.5.0 build (see LEADERBOARD.md). It can confirm no new candidate: a second look at the same tasks is tuning. The next confirmation needs a new sealed file with 2 or more other public repos, written before the candidate is chosen.
 
 Main protocol (learning from doing, clean context per task):
   node eval/run.mjs passes --tasks eval/tasks/public-dev.jsonl --systems none,code,auto --folds A,B,C --no-research --reps 3 --stores <new dir> --out <file> --dist <your build dir>
