@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   formatPromptRecall,
   filterAlreadyInjected,
   rememberInjected,
+  stashPrompt,
 } from "../../src/hooks/prompt-recall.js";
 import type { RecallHit } from "../../src/tools/memory/recall.js";
 
@@ -32,7 +33,27 @@ describe("shouldRecallPrompt", () => {
   });
 });
 
+describe("stashPrompt", () => {
+  // WHY: the file holds what the user typed. An older version wrote it 0644, and
+  // the mode option of writeFileSync does not change a file that exists.
+  it("writes the prompt for the owner only, also over an old readable file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "stash-"));
+    const file = join(dir, ".prompt-recall", "s1.prompt");
+    mkdirSync(join(dir, ".prompt-recall"));
+    writeFileSync(file, "old", { mode: 0o644 });
+    stashPrompt(dir, "s1", "new prompt");
+    expect(readFileSync(file, "utf8")).toBe("new prompt");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+});
+
 describe("cueFromPrompt", () => {
+  it("removes a secret before the cut, so the stash file and the daemon URL never hold it", () => {
+    const key = "gh" + "p_" + "a1B2c3".repeat(6);
+    expect(cueFromPrompt(`use ${key} here`)).toBe("use [redacted] here");
+    expect(cueFromPrompt("x".repeat(585) + " " + key)).not.toContain(key.slice(0, 8));
+  });
+
   it("collapses whitespace and truncates a pasted-log prompt so embedding stays cheap", () => {
     const long = "look at this\n\n" + "x".repeat(5000);
     const cue = cueFromPrompt(long);

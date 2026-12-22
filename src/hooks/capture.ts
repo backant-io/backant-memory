@@ -3,6 +3,7 @@ import { clip } from "./clip.js";
 import { spawn } from "node:child_process";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
+import { redact } from "../memory/redact.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
@@ -79,7 +80,8 @@ export function takeReads(dir: string, sessionId: string): string[] {
 
 /** The memory row for one finished task, or null when the answer holds no repo knowledge. */
 export function buildCapture(prompt: string | null, answer: string, reads: string[] = []): { content: string; sources: string[] } | null {
-  const a = neutralize(answer);
+  // Redact before the clip: a key that is cut has no known shape.
+  const a = neutralize(redact(answer));
   if (a.length < MIN_ANSWER_CHARS) return null;
   // An answer that holds an order to an agent was in contact with hostile text: keep nothing of it.
   if (isAgentOrder(`${prompt ?? ""}\n${answer}`)) return null;
@@ -89,7 +91,7 @@ export function buildCapture(prompt: string | null, answer: string, reads: strin
   const all = [...new Set([...cited, ...reads])];
   // "calendar.ts" adds nothing next to "src/calendar.ts".
   const files = all.filter((f) => f.includes("/") || !all.some((g) => g !== f && g.endsWith("/" + f))).slice(0, MAX_SOURCES);
-  const q = prompt ? `Q: ${clip(neutralize(prompt), MAX_PROMPT_CHARS)}\n` : "";
+  const q = prompt ? `Q: ${clip(neutralize(redact(prompt)), MAX_PROMPT_CHARS)}\n` : "";
   return { content: `${q}A: ${clip(a, MAX_ANSWER_CHARS)}`, sources: [...files, "capture:stop"] };
 }
 

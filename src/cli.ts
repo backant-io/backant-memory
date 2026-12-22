@@ -150,7 +150,7 @@ program.command("usage")
     console.log(opts.json ? JSON.stringify(report, null, 2) : renderUsageReport(report, { days }));
   });
 
-// ---- the four memory verbs (spec: employees carry the CLI, never MCP) ----
+// ---- the memory verbs (spec: employees carry the CLI, never MCP) ----
 // Each opens the SAME repo-scoped store `serve` opens for stdio, so an effect
 // written here is found by the MCP tools that store serves, and vice versa.
 // Errors (store unreachable, bad enum, ltm without a reason) fall through to the
@@ -223,6 +223,17 @@ program.command("episode")
       actionType: opts.actionType,
       epicId: opts.epicId,
     })));
+  });
+
+program.command("forget")
+  .description("delete a memory for good, with its vector, search row, history and edges")
+  .argument("[id]", "the id a recall printed")
+  .option("--match <text>", "instead of an id: each row of this repo that contains this exact text; only lists the ids unless --yes is given")
+  .option("--yes", "delete the rows that --match found")
+  .action(async (id, opts) => {
+    const { openCliStore, runForget } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    console.log(JSON.stringify(await runForget(store, { id, match: opts.match, yes: opts.yes })));
   });
 
 program.parseAsync().catch((err) => {

@@ -87,7 +87,7 @@ Servers started with `serve --tools full` (the HTTP daemon does this by default)
 
 ## Shell verbs
 
-Some agents only have a shell, so the four verbs open the same repo-scoped store the MCP server opens for that checkout, so a verb and a tool call land in one memory:
+Some agents only have a shell, so the five verbs open the same repo-scoped store the MCP server opens for that checkout, so a verb and a tool call land in one memory:
 
 ```bash
 backant-memory recall --cue "auth token refresh bug" --k 5
@@ -98,9 +98,16 @@ backant-memory write --tier ltm --type lesson \
   --content "..." --source PR#41 --reason "verified by the failing test in CI"
 backant-memory episode --situation "..." --action "..." \
   --expected success --outcome partial --evidence "test X still red"
+backant-memory forget stm_2026-01-31_1a2b3c4d
 ```
 
-`recall` prints one JSON object per line so it pipes into `jq` and `grep`, the other three print one JSON line with what they wrote, and a verb exits non-zero with the reason on stderr when the store or Ollama is unreachable. Run them from inside the checkout the memory belongs to.
+`recall` prints one JSON object per line so it pipes into `jq` and `grep`, the other four print one JSON line with what they changed, and a verb exits non-zero with the reason on stderr when the store or Ollama is unreachable. Run them from inside the checkout the memory belongs to.
+
+## Secrets
+
+Every text is checked before it is stored or embedded. Provider keys, JWTs, private key blocks, passwords in URLs, bearer and basic headers, and generated values behind a name like `password=` or `token:` become `[redacted]`. The check knows shapes, so a secret with no known prefix and no name in front of it stays.
+
+`backant-memory forget <id>` deletes a row for good, with its vector, search entry, history and edges. `forget --match "<text>"` lists each row of the repo that contains the exact text, and counts the other places that hold it (history, edge reasons, logs); `--yes` removes it from all of them. If another process blocks the cleanup of the WAL file, the command fails and tells you to run it again.
 
 ## Commands
 

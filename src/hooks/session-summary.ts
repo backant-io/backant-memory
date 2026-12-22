@@ -8,6 +8,7 @@ import { basename } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { embeddingToJson } from "../memory/embedding-util.js";
+import { redact } from "../memory/redact.js";
 import type { MemoryDb } from "../memory/libsql-db.js";
 import type { Embedder } from "../ollama/embeddings.js";
 import { Embedder as OllamaEmbedder } from "../ollama/embeddings.js";
@@ -100,7 +101,8 @@ export function summarizeTranscript(
       const t = textOf(c).trim();
       if (t && !t.startsWith("<")) {
         if (!s.startedAt && o.timestamp) s.startedAt = o.timestamp;
-        s.prompts.push(cut(t.replace(/\s+/g, " "), MAX_PROMPT_CHARS));
+        // Redact before the cut: a key that is cut has no known shape.
+        s.prompts.push(cut(redact(t).replace(/\s+/g, " "), MAX_PROMPT_CHARS));
       }
       continue;
     }
@@ -110,7 +112,7 @@ export function summarizeTranscript(
       for (const p of parts) {
         if (!p || typeof p !== "object") continue;
         if (p.type === "text" && typeof p.text === "string" && p.text.trim()) {
-          s.lastAssistantText = cut(p.text.trim().replace(/\s+/g, " "), MAX_OUTCOME_CHARS);
+          s.lastAssistantText = cut(redact(p.text).trim().replace(/\s+/g, " "), MAX_OUTCOME_CHARS);
         }
         if (p.type === "tool_use") {
           const name = String(p.name ?? "");

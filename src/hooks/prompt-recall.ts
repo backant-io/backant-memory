@@ -1,11 +1,12 @@
 import { isHookEntry } from "./is-entry.js";
 import { clip, cut } from "./clip.js";
 import { daemonGet } from "./daemon-get.js";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { FAIL_FAST } from "../memory/libsql-db.js";
+import { redact } from "../memory/redact.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { checkStale } from "../memory/staleness.js";
 import { neutralize } from "../memory/neutralize.js";
@@ -50,7 +51,8 @@ export function shouldRecallPrompt(prompt: string): boolean {
 
 /** Collapse whitespace and cap length so a pasted log doesn't become a 5k-token embedding. */
 export function cueFromPrompt(prompt: string): string {
-  return cut(prompt.replace(/\s+/g, " ").trim(), MAX_CUE_CHARS);
+  // Redact before the cut. The stash file, the daemon URL and the recall all use this cue.
+  return cut(redact(prompt).replace(/\s+/g, " ").trim(), MAX_CUE_CHARS);
 }
 
 export function formatAge(iso: string | undefined, now: Date): string {
@@ -116,7 +118,9 @@ function promptStashPath(dir: string, sessionId: string): string {
 export function stashPrompt(dir: string, sessionId: string, prompt: string): void {
   try {
     mkdirSync(join(dir, INJECTED_DIR), { recursive: true });
-    writeFileSync(promptStashPath(dir, sessionId), prompt);
+    const p = promptStashPath(dir, sessionId);
+    rmSync(p, { force: true }); // the mode applies only to a new file
+    writeFileSync(p, prompt, { mode: 0o600 });
   } catch { /* best-effort */ }
 }
 

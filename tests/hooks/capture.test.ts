@@ -26,6 +26,14 @@ describe("capture (learn from doing)", () => {
     expect(row.content.split("\n").length).toBe(2);
   });
 
+  it("removes a secret that the length limit would cut into an unknown shape", () => {
+    // WHY: the store checks each row, but half of a key has no known shape.
+    const key = "gh" + "p_" + "a1B2c3".repeat(6);
+    const row = buildCapture(`${key} ` + "x".repeat(245) + " " + key, "y ".repeat(740) + key + " " + answer)!;
+    expect(row.content).not.toContain(key.slice(0, 8));
+    expect(row.content).not.toMatch(/[<>[\]]/); // the mark obeys the rule for captured text too
+  });
+
   it("adds the files the task read after the cited ones, as a map for later tasks", () => {
     // WHY: a later question in the same area usually needs the files the earlier
     // task read, not only the ones its answer named.

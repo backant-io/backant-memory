@@ -225,3 +225,91 @@ export async function runEpisode(
   });
   return { id: written.id, weight: written.weight };
 }
+
+/** Free text outside `memory`. An edge keeps its row and loses the reason; the others lose the row. */
+const FREE_TEXT: { table: string; columns: string[]; perRepo?: boolean; key?: string }[] = [
+  { table: "ltm_history", columns: ["old_content", "new_content", "reason"] },
+  { table: "memory_edges", columns: ["reason"], perRepo: true },
+  { table: "dream_bucket", columns: ["hypothesis", "sources", "score_breakdown", "verdict_reason"], perRepo: true },
+  { table: "dream_rejected", columns: ["hypothesis", "sources", "reason"] },
+  { table: "recall_trace", columns: ["cue", "filters", "results", "misses"] },
+  { table: "memory_ops_log", columns: ["args", "result_summary"] },
+  { table: "recall_cache", columns: ["result"], key: "cue_hash" },
+];
+
+/**
+ * Empty the WAL file: it holds the old pages. The PRAGMA does not throw when
+ * another process blocks it, it reports busy = 1.
+ */
+async function emptyWal(db: MemoryDb): Promise<boolean> {
+  for (const delay of [100, 300, 900, 0]) {
+    const r = await db.get<{ busy: number }>("PRAGMA wal_checkpoint(TRUNCATE)");
+    if (Number(r?.busy) === 0) return true;
+    await new Promise((done) => setTimeout(done, delay));
+  }
+  return false;
+}
+
+/**
+ * Delete rows for good: the row with its vector, the FTS row, the revision
+ * history and the edges. With `match`, also the text in the other tables.
+ * `match` without `yes` deletes nothing and only names and counts the rows.
+ */
+export async function runForget(
+  store: CliStore,
+  opts: { id?: string; match?: string; yes?: boolean }
+): Promise<{ ids: string[]; other_rows: Record<string, number>; deleted: boolean }> {
+  if (Boolean(opts.id) === Boolean(opts.match)) throw new Error("forget needs an <id> or --match <text>, not both");
+  const { db } = store;
+  // Find with all(), delete by id: run() and batch() redact what they bind, so a
+  // secret given as --match would not be found there.
+  // repo = '' is the column default: rows from writers that did not name the repo.
+  const find = (table: string, columns: string[], perRepo = false, key = "id") =>
+    db.all<{ id: string | number }>(
+      `SELECT ${key} AS id FROM ${table} WHERE (${columns.map((c) => `instr(${c}, @text) OR instr(${c}, @json)`).join(" OR ")})${perRepo ? " AND (repo = @repo OR repo = '')" : ""}`,
+      { text: opts.match!, json: JSON.stringify(opts.match).slice(1, -1), ...(perRepo ? { repo: store.repo } : {}) }
+    );
+  const rows = opts.id
+    ? await db.all<{ id: string }>("SELECT id FROM memory WHERE id = ?", [opts.id])
+    : await find("memory", ["content", "sources"], true);
+  const ids = rows.map((r) => String(r.id));
+
+  const other_rows: Record<string, number> = {};
+  const clean: { sql: string; args: (string | number)[] }[] = [];
+  for (const { table, columns, perRepo, key = "id" } of opts.match ? FREE_TEXT : []) {
+    const found = await find(table, columns, perRepo, key);
+    if (found.length) other_rows[table] = found.length;
+    const sql = table === "memory_edges" ? "UPDATE memory_edges SET reason = NULL WHERE id = ?" : `DELETE FROM ${table} WHERE ${key} = ?`;
+    clean.push(...found.map((r) => ({ sql, args: [r.id] })));
+  }
+  if (opts.match && !opts.yes) return { ids, other_rows, deleted: false };
+
+  // Also when no row was found: the cache and the FTS segments can hold copies of
+  // a row that went before, and this is what a second run is for.
+  // Without secure_delete the text stays in free pages of the file. It belongs
+  // to the connection and a retry opens a new one, so it is part of the batch.
+  // The second statement breaks NOT NULL, and with it the batch, when it is off.
+  // Not VACUUM: it can renumber the rowids that connect memory_fts to memory.
+  await db.batch([
+    { sql: "PRAGMA secure_delete=ON" },
+    { sql: "INSERT INTO memory_meta (key, value) SELECT 'secure_delete', NULL FROM pragma_secure_delete WHERE secure_delete <> 1" },
+    ...ids.flatMap((id) => [
+      { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
+      { sql: "DELETE FROM memory WHERE id = ?", args: [id] },
+      { sql: "DELETE FROM ltm_history WHERE ltm_id = ?", args: [id] },
+      { sql: "DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?", args: [id, id] },
+    ]),
+    ...clean,
+    { sql: "DELETE FROM recall_cache" }, // holds copies of the content
+    { sql: "INSERT INTO memory_fts(memory_fts) VALUES ('optimize')" }, // drops the terms of deleted rows
+  ]).catch((err: Error) => {
+    throw /memory_meta\.value/.test(err.message) ? new Error("secure_delete could not be set; nothing was deleted") : err;
+  });
+  if (!(await emptyWal(db))) {
+    throw new Error(
+      `deleted: ${ids.join(", ") || "no memory row"}. But another process uses the store, so the old text can stay in its -wal file. Run the same command again.`
+    );
+  }
+  if (opts.id && ids.length === 0) throw new Error(`no memory with id ${opts.id}`);
+  return { ids, other_rows, deleted: true };
+}

@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { runMigrations } from "./migrations.js";
+import { redact } from "./redact.js";
 
 /**
  * Async storage seam over @libsql/client. Every memory tool talks to the store
@@ -83,6 +84,14 @@ function getGc(): (() => void) | null {
   return gcFn;
 }
 
+/** No secret reaches the file: every text that `run` or `batch` binds goes through redact. */
+function redactArgs(args: InArgs = []): InArgs {
+  const clean = (v: InValue): InValue => (typeof v === "string" ? redact(v) : v);
+  return Array.isArray(args)
+    ? args.map(clean)
+    : Object.fromEntries(Object.entries(args).map(([k, v]) => [k, clean(v)]));
+}
+
 export async function openMemoryDb(opts: OpenOpts): Promise<MemoryDb> {
   mkdirSync(dirname(opts.localPath), { recursive: true });
 
@@ -156,15 +165,12 @@ export async function openMemoryDb(opts: OpenOpts): Promise<MemoryDb> {
       return rs.rows[0] as unknown as never;
     },
     async run(sql, args) {
-      await withBusyRetry(() => client.execute({ sql, args: args ?? [] }));
+      const clean = redactArgs(args);
+      await withBusyRetry(() => client.execute({ sql, args: clean }));
     },
     async batch(stmts) {
-      await withBusyRetry(() =>
-        client.batch(
-          stmts.map((s) => ({ sql: s.sql, args: (s.args ?? []) as InArgs })),
-          "write"
-        )
-      );
+      const clean = stmts.map((s) => ({ sql: s.sql, args: redactArgs(s.args) }));
+      await withBusyRetry(() => client.batch(clean, "write"));
     },
     async sync() {
       if (opts.syncUrl) await client.sync();

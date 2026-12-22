@@ -41,6 +41,13 @@ function transcript(nTurns = 8): string[] {
 }
 
 describe("summarizeTranscript", () => {
+  it("removes a secret that the length limit would cut into an unknown shape", () => {
+    const key = "gh" + "p_" + "a1B2c3".repeat(6);
+    const lines = [user("x".repeat(185) + " " + key), ...transcript(), assistant([text("y".repeat(385) + " " + key)])];
+    const s = summarizeTranscript(lines, { sessionId: "s1", reason: "other" })!;
+    expect(s.prompts[0] + s.lastAssistantText!).not.toContain(key.slice(0, 8));
+  });
+
   it("extracts prompts, touched files, final outcome, branch and memory-op count; ignores tool results and sidechains", () => {
     const s = summarizeTranscript(transcript(), { sessionId: "s1", reason: "prompt_input_exit" });
     expect(s).not.toBeNull();
