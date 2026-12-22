@@ -235,10 +235,7 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
     // The prompt names this file: it is the first place, whatever the words say.
     return { file, score: score + (named.some((p) => file === p || file.endsWith(`/${p}`)) ? 2 * total : 0) };
   }).sort((x, y) => y.score - x.score || x.file.localeCompare(y.file));
-  // `req.hostname`, `SECRET_KEY`, `openSession`: a name from the code, and a definition has it. Then the other words do not matter.
-  const names = new Set((prompt.match(/[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\w*(?:[a-z][A-Z]|_)\w*/g) ?? []).filter((x) => !CODE_FILE.test(x)).flatMap(words));
-  const sure = terms.some((t, i) => names.has(t) && [...files.values()].some((f) => f.named.has(i)));
-  return { files: ranked, signal: Math.max((ranked[0]?.score ?? 0) / total, sure ? MIN_SIGNAL : 0), vague: (english ? terms : idf.filter(Boolean)).length < MIN_TERMS && strong.size === 0 };
+  return { files: ranked, signal: (ranked[0]?.score ?? 0) / total, vague: (english ? terms : idf.filter(Boolean)).length < MIN_TERMS && strong.size === 0 };
 }
 
 /** Files that the hits name and the lines that they cite. Four hits that name all files say nothing: the first counts most. */

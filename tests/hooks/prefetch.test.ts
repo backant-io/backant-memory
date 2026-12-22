@@ -175,12 +175,6 @@ describe("prefetch", () => {
     for (const p of ["Danke, das ist gut. Mach bitte weiter mit dem nächsten Punkt.", "Schreib den Text für den Kunden in einem freundlichen Ton", "Merci, continue avec le point suivant"]) expect((await ask(p)).text, p).toBe("");
   });
 
-  it("trusts a name from the code more than the words around it", async () => {
-    // "pretty", "customers" and "nightly" are in no file: without the name they close the gate.
-    expect((await ask("Why does refund_invoice annoy customers with nightly pretty emails?")).ids).toContain("code:src/billing.py:refund_invoice");
-    expect((await ask("Why does the refund annoy customers with nightly pretty emails?")).text).toBe("");
-  });
-
   it("finds a new file that is not committed: that is where the work is", async () => {
     put("src/refund.py", "def refund_partial_amount(invoice, share):\n    return invoice.total * share\n");
     expect((await ask("How is the refund of a partial amount of an invoice computed?")).text).toContain("src/refund.py:1-2 refund_partial_amount");
