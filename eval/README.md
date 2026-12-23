@@ -61,7 +61,7 @@ A row has `memory_calls`: the number of calls to the memory of that system. If a
 
 ## Facts that the user tells
 
-The code questions cannot show what a memory is for: the answer is always in the code. In `eval/tasks/facts.jsonl` (flask, express, ripgrep, cobra: used to build the feature) and `eval/tasks/facts-test.jsonl` (requests, axum: only for confirmation) the user tells a decision, a rule or a fact in passing, and nobody asks the agent to save it. Kind A tells it, B and C are later clean sessions that need it. A task without `gold` is not graded: in some areas B tells a new value. A second model wrote the confirmation set without our code, and a reader with only the repository answered 0 of the 18 questions.
+The code questions cannot show what a memory is for: the answer is always in the code. In `eval/tasks/facts.jsonl` (flask, express, ripgrep, cobra: used to build the feature), `eval/tasks/facts-test.jsonl` (requests, axum: the first confirmation, then used for two repairs) and `eval/tasks/facts-test2.jsonl` (the first four repos with new facts: the second confirmation, opened one time) the user tells a decision, a rule or a fact in passing, and nobody asks the agent to save it. Kind A tells it, B and C are later clean sessions that need it. A task without `gold` is not graded: in some areas B tells a new value. A second model wrote both confirmation sets without our code. Readers with only the question and the repository answered 0 of the 18 and 0 of the 36 questions, and readers with the told messages answered all 36.
 
 ```sh
 EVAL_AGENT=claude EVAL_MODEL=sonnet node eval/run.mjs passes --tasks eval/tasks/facts.jsonl \

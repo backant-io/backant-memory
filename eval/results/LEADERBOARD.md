@@ -261,7 +261,23 @@ claude-mem saved one observation for each task (36). Its observer is off, becaus
 
 Why the agent-driven systems cost more: each memory call is one more turn with the full context, and the questions are short. With longer tasks this part becomes smaller. The answers are in the code, so this set does not show the use of a memory for facts that are not in the code.
 
-## Facts that the user tells (Claude Code runner, 2026-12-22)
+## Facts that the user tells (Claude Code runner, 2026-12-22 and 2026-12-23)
+
+The number to use is the second confirmation: a new set that another model wrote, opened one time with the frozen build `10c7ed6` and not used to change anything.
+
+`eval/tasks/facts-test2.jsonl` (flask, express, ripgrep, cobra with new facts), 36 graded questions in 60 sessions, 2 repetitions, 600 runs, no failed run. Readers with only the question and the repo answered 0 of 36, readers with the told messages 36 of 36.
+
+| system | correct | first use | second use | after an update | tokens of all sessions | turns and time of a later question |
+|---|---|---|---|---|---|---|
+| `none` | 0/72 | 0/32 | 0/32 | 0/8 | | 2.9, 15.1 s |
+| **`product`, ours** | **70/72** | 31/32 | 31/32 | 8/8 | **-38% [-44, -30]** | 1.2, 3.5 s |
+| `log`, all answers of earlier sessions at the start | 63/72 | 27/32 | 29/32 | 7/8 | +8% [-5, +22] | 2.4, 10.4 s |
+| `native`, auto-memory of Claude Code with the instruction to look first and to save | 62/72 | 27/32 | 27/32 | 8/8 | +74% [+52, +99] | 3.9, 11.0 s |
+| `native-default`, auto-memory of Claude Code, no instruction | 50/72 | 20/32 | 22/32 | 8/8 | +23% [+7, +44] | 2.5, 8.9 s |
+
+Correct answers of `product` against the others, intervals over the 20 areas: `log` +10 points [+1, +19], `native` +11 [-1, +26], `native-default` +28 [+9, +49]. Limit of this set: most facts are exact values (a number, a path, a name), and that helps a system that keeps the words as they are.
+
+### The set that built the feature
 
 The code questions above do not show what a memory is for: a decision, a rule or a fact that is not in the code. In `eval/tasks/facts.jsonl` the user tells such a fact in passing in session A, between other things, and nobody asks the agent to save it. Later clean sessions need it: B (first use) and C (second use). In 4 of the 20 areas session B tells a new value, and C needs the new one. 36 graded questions in 60 sessions, flask, express, ripgrep and cobra, 2 repetitions. Each system has its own empty store.
 
@@ -274,7 +290,7 @@ The code questions above do not show what a memory is for: a decision, a rule or
 | `native`, the same with the instruction to look first and to save | 66/72 | 29/32 | 29/32 | 8/8 | +69% [+44, +99] | 3.9, 11.0 s |
 | `log`, all answers of earlier sessions at the start | 62/72 | 26/32 | 28/32 | 8/8 | +10% [-6, +30] | 2.4, 8.2 s |
 
-This set was used to build the feature, so read the confirmation below. What changed the result:
+What changed the result:
 
 | build | correct | what was different |
 |---|---|---|
