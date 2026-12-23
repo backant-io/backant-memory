@@ -105,6 +105,6 @@ describe("backfill", () => {
     const opts = await setup();
     server!.close();
     vi.stubEnv("BACKANT_MEMORY_OLLAMA_URL", "http://127.0.0.1:9");
-    await expect(backfill({ ...opts, write: true })).rejects.toThrow();
+    await expect(backfill({ ...opts, write: true })).rejects.toThrow(/nothing was saved: the embedding model does not answer at http[^]*Start Ollama/);
   }, 20_000);
 });

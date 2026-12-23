@@ -68,7 +68,10 @@ export async function backfill(opts: { days: number; write: boolean; projects?: 
 
   const paths = resolvePaths();
   const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
-  if (opts.write && told.length) await embedder.embed("test"); // without a model each row would have no vector
+  // Without a model each row would have no vector.
+  if (opts.write && told.length) await embedder.embed("test").catch((e: Error) => {
+    throw new Error(`nothing was saved: the embedding model does not answer at ${paths.ollamaUrl} (${e.message}). Start Ollama, or run 'backant-memory install', then try again`);
+  });
   const stores = new Map<string, MemoryContext | null>();
   for (const t of told) {
     if (!stores.has(t.cwd)) {
