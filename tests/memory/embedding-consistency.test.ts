@@ -23,7 +23,7 @@ describe("assertEmbeddingModel", () => {
     tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-"));
     const db = await openMemoryDb({ localPath: join(tempDir, "mem.db") });
     await assertEmbeddingModel(db, "qwen3-embedding:0.6b", 1024);
-    await expect(assertEmbeddingModel(db, "other-model", 768)).rejects.toThrow(/embedding model mismatch/i);
+    await expect(assertEmbeddingModel(db, "other-model", 768)).rejects.toThrow(/embedding model mismatch.*Set BACKANT_MEMORY_EMBEDDING_MODEL=qwen3-embedding:0\.6b here/i);
     await db.close();
   });
 });
