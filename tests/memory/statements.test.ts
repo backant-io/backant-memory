@@ -196,6 +196,17 @@ describe("recallForPrompt", () => {
     await db.close();
   });
 
+  it("a message with no vector brings no other message with it", async () => {
+    // WHY: it was saved while the model was down. The distance is then NULL, and 1 - null is a perfect match.
+    const down = { embed: async () => { throw new Error("down"); } } as unknown as Embedder;
+    const db = await openMemoryDb({ localPath: join(dir, `${n++}.db`), repo: "o/r" });
+    await saveStatement(db, down, "We deploy on Thursdays only.", () => new Date(Date.UTC(2026, 11, 1)));
+    await db.run("INSERT INTO memory (id, repo, tier, type, content, sources, weight, created, last_reinforced, embedding) SELECT 'later', repo, tier, type, 'The office cat is black and white.', sources, weight, '2026-12-05T00:00:00.000Z', last_reinforced, vector32(?) FROM memory", [JSON.stringify([0, 1, ...Array(1022).fill(0)])]);
+    const said = (await recallForPrompt({ db, embedder, input: { cue, k: 4 } })).map((h) => h.content);
+    expect(said).toEqual(["We deploy on Thursdays only."]);
+    await db.close();
+  });
+
   it("asks the model one time for both searches", async () => {
     const db = await store();
     asked.length = 0;

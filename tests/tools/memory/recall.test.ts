@@ -94,6 +94,18 @@ describe("recall", () => {
     await db.close();
   });
 
+  it("finds a row with no vector by its words when the model answers again", async () => {
+    // WHY: it was saved while the model was down. libsql gives an error for the distance of NULL, so one such row stopped the complete search.
+    const { db, client, embedder } = await setupDeterministic(new Proxy({}, { get: () => new Float32Array([1, 0, 0, 0]) }));
+    await writeStm({ db, embedder, input: { type: "observation", content: "the balancer drops the header", sources: [] } });
+    vi.mocked(client.embed).mockRejectedValueOnce(new Error("down"));
+    await writeStm({ db, embedder, input: { type: "observation", content: "the balancer needs port 8443", sources: [] } });
+    expect(await db.all("SELECT id FROM memory WHERE embedding IS NULL")).toHaveLength(1);
+    const found = await recall({ db, embedder, input: { cue: "which port does the balancer need", k: 5 } });
+    expect(found.map((h) => h.content).sort()).toEqual(["the balancer drops the header", "the balancer needs port 8443"]);
+    await db.close();
+  });
+
   it("a row that shares only function words with the cue does not win", async () => {
     // Equal vectors: only the keyword part can separate the rows.
     const { db, embedder } = await setupDeterministic(new Proxy({}, { get: () => new Float32Array([1, 0, 0, 0]) }));

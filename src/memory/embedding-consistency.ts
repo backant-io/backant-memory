@@ -17,8 +17,8 @@ export async function assertEmbeddingModel(db: MemoryDb, model: string, dim: num
   }
   if (row.value !== want) {
     throw new Error(
-      `embedding model mismatch: namespace was built with ${row.value}, ` +
-        `this device uses ${want}. Re-embed (backant memory reindex) or align the model.`
+      `embedding model mismatch: this store was built with ${row.value}, this device uses ${want}. ` +
+        `Set BACKANT_MEMORY_EMBEDDING_MODEL=${row.value.replace(/:\d+$/, "")} here, or use an empty BACKANT_MEMORY_HOME for the other model.`
     );
   }
 }

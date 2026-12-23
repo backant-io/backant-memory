@@ -250,7 +250,7 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     idsArr.forEach((id, i) => (rowParams[`id${i}`] = id));
     const rows = await deps.db.all<MemoryRowForScore>(
       `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost,
-              ${queryJson === null ? "NULL" : distance("")} AS distance
+              ${queryJson === null ? "NULL" : `CASE WHEN embedding IS NOT NULL THEN ${distance("")} END`} AS distance
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
