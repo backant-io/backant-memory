@@ -1,9 +1,10 @@
 import { isBusyError, type MemoryDb } from "../../memory/libsql-db.js";
-import type { Embedder } from "../../ollama/embeddings.js";
+import { asQuestion, type Embedder } from "../../ollama/embeddings.js";
 import { embeddingToJson } from "../../memory/embedding-util.js";
 import { cacheKey, readCache, writeCache, currentMemorySeq } from "../../memory/cache.js";
 import { isHostileRow } from "../../memory/neutralize.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
+import { ENGLISH, isEnglish, OTHER } from "../../memory/languages.js";
 import type { ScoredHit, ScoreBreakdown } from "../../memory/recall-trace.js";
 import { buildTraceResults, oldTracesStatement, traceInsertStatement } from "../../memory/recall-trace.js";
 
@@ -12,6 +13,9 @@ export interface RecallInput {
   k?: number;
   tier?: "any" | "stm" | "ltm";
   types?: string[];
+  not_types?: string[];
+  /** Leave out rows with a lower score. Has no effect when the model does not answer. */
+  min_score?: number;
   with_edges?: boolean;
   /** When true, recall across all repos in the namespace (same owner). */
   cross_repo?: boolean;
@@ -60,6 +64,8 @@ export interface MemoryRowForScore {
   created?: string;
   last_reinforced: string;
   verdict_boost: number;
+  /** To the cue. null: the row was saved while the model was down. */
+  distance?: number | null;
 }
 
 export interface ScoreWeights {
@@ -80,16 +86,18 @@ export interface CombineScoresInput {
   k: number;
 }
 
-// The best keyword match always gets the full bm25 term, also when the match is
-// weak, so the cosine has the larger part.
+// Measured with the 1,121 rows that four rankings gave for 200 real prompts of one
+// developer, each row labelled (2026-12-22): nDCG@4 0.65 -> 0.82. A trained model with all
+// parts got 0.82 too. The best keyword match always gets the full bm25 term, also when the
+// match is weak, so the cosine has the largest part.
 const W_BM25    = 0.3;
-const W_COS     = 0.6;
+const W_COS     = 1.2;
 const W_WGT     = 0.1;
 // verdict_boost term ACTIVE (spec §2.4): reinforce() raises verdict_boost on every
 // act-cite/dream-cite citation (a normal `UPDATE memory`, so change_seq advances and
 // recall_cache stays correct), giving the term a real, code-driven bump path. Recency
 // ceded half its coefficient to fund it. Full fusion:
-//   0.3·bm25 + 0.6·cos + 0.1·weight + 0.05·recency + 0.05·min(verdict_boost,5)/5.
+//   0.3·bm25 + 1.2·cos + 0.1·min(weight,1) + 0.05·recency + 0.05·min(verdict_boost,5)/5.
 const W_REC     = 0.05;
 const W_VERDICT = 0.05;
 const VERDICT_BOOST_CAP = 5;
@@ -142,7 +150,9 @@ export function combineScoresWithBreakdown(input: CombineScoresInput): ScoredHit
     const breakdown: ScoreBreakdown = {
       bm25: input.weights.bm25 * bm25Norm,
       cos: input.weights.cos * scores.cos,
-      weight: input.weights.weight * row.weight,
+      // The weight of an episode shows how surprising it was. Episodes took 39% of the places,
+      // and 8% of them were useful (decisions: 48%), so they get nothing for it.
+      weight: row.type === "episode" ? 0 : input.weights.weight * Math.min(row.weight, 1),
       recency: input.weights.recency * recency,
       verdict: input.weights.verdict * verdictTerm,
     };
@@ -169,12 +179,16 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   const k = deps.input.k ?? 10;
   const tier = deps.input.tier ?? "any";
   const types = deps.input.types ?? [];
+  const notTypes = deps.input.not_types ?? [];
+  const minScore = deps.input.min_score;
   const repo = deps.repo ?? deps.db.repo;
 
   const key = cacheKey({
     cue: deps.input.cue,
     tier,
     types,
+    not_types: notTypes,
+    min_score: minScore,
     repo: deps.input.cross_repo ? "*" : repo,
     k,
   });
@@ -192,15 +206,13 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
 
   // With no model the words alone still find most rows. A memory must not be lost because Ollama is down.
   let modelError: Error | undefined;
-  const queryJson = await deps.embedder.embed(deps.input.cue).then(embeddingToJson, (err: Error) => { modelError = err; return null; });
+  const queryJson = await deps.embedder.embed(asQuestion(deps.input.cue)).then(embeddingToJson, (err: Error) => { modelError = err; return null; });
 
   const repoClause = deps.input.cross_repo ? "" : "AND m.repo = @repo";
   const tierClause = tier === "any" ? "" : "AND m.tier = @tier";
-  const typesClause = types.length
-    ? "AND m.type IN (" + types.map((_, i) => `@t${i}`).join(",") + ")"
-    : "";
   const typesParams: Record<string, string> = {};
-  types.forEach((t, i) => (typesParams[`t${i}`] = t));
+  const listOf = (names: string[]) => names.map((t) => { const key = `t${Object.keys(typesParams).length}`; typesParams[key] = t; return `@${key}`; }).join(",");
+  const typesClause = (types.length ? `AND m.type IN (${listOf(types)}) ` : "") + (notTypes.length ? `AND m.type NOT IN (${listOf(notTypes)})` : "");
   // Bi-temporal validity (spec §4.2): default recall excludes invalidated rows.
   // valid_to IS NULL means currently valid. Applied to BOTH retrieval paths so a
   // superseded belief cannot surface via the vector path even if its FTS row was
@@ -216,27 +228,29 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
     { ...base, cue: ftsQuery(deps.input.cue) }
   );
 
-  const vecRows = queryJson === null ? [] : await deps.db.all<{ id: string; distance: number }>(
-    `SELECT m.id, vector_distance_cos(m.embedding, vector32(@vec)) AS distance
+  const distance = (row: string) => `vector_distance_cos(${row}embedding, vector32(@vec))`;
+  const nearest = queryJson === null ? [] : await deps.db.all<{ id: string }>(
+    `SELECT m.id
      FROM memory m
      WHERE m.embedding IS NOT NULL ${repoClause} ${tierClause} ${typesClause} ${validityClause}
-     ORDER BY distance ASC LIMIT ${HYBRID_TOP_N}`,
+     ORDER BY ${distance("m.")} ASC LIMIT ${HYBRID_TOP_N}`,
     { ...base, vec: queryJson }
   );
 
   // Batch the row fetch — single IN query instead of N SELECT … WHERE id = ?
   const allIds = new Set<string>();
   for (const r of ftsRows) allIds.add(r.id);
-  for (const r of vecRows) allIds.add(r.id);
+  for (const r of nearest) allIds.add(r.id);
   const idsArr = Array.from(allIds);
 
   let memoryRows = new Map<string, MemoryRowForScore>();
   if (idsArr.length > 0) {
     const placeholders = idsArr.map((_, i) => `@id${i}`).join(",");
-    const rowParams: Record<string, string> = {};
+    const rowParams: Record<string, string> = queryJson === null ? {} : { vec: queryJson };
     idsArr.forEach((id, i) => (rowParams[`id${i}`] = id));
     const rows = await deps.db.all<MemoryRowForScore>(
-      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost
+      `SELECT id, content, weight, sources, type, tier, created, last_reinforced, verdict_boost,
+              ${queryJson === null ? "NULL" : distance("")} AS distance
        FROM memory WHERE id IN (${placeholders})`,
       rowParams
     );
@@ -252,9 +266,12 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
   // per-component breakdowns); `top` is the top-k projection actually returned.
   // Deriving `top` from `ranked` makes "trace == returned hits" structural
   // rather than a copy-paste coincidence between two fusion implementations.
+  // Also a row that only the words found has a distance, so it gets its cosine.
+  const vecRows = [...memoryRows.values()].flatMap(({ id, distance: d }) => (d == null ? [] : [{ id, distance: d }]));
   const ranked = combineScoresWithBreakdown({
     ftsRows, vecRows, memoryRows, weights, nowMs, recencyDecayMs, k,
-  });
+    // A row with no vector can only have the score of its words.
+  }).filter((h) => minScore === undefined || modelError || h.score >= minScore || memoryRows.get(h.id)!.distance == null);
   const top: RecallHit[] = ranked.slice(0, k).map((h) => ({
     id: h.id,
     content: h.content,
@@ -326,15 +343,11 @@ export async function recall(deps: RecallDeps): Promise<RecallHit[]> {
 
 // In a small store a function word that occurs in few rows gets a high bm25 score,
 // so "how do I ... when" pulls up rows about a different subject.
-const STOP_WORDS = new Set(
-  ("a an and are as at be been but by can could did do does for from had has have how i if in into is it its " +
-    "me my no not of on or our should so than that the their then there these they this to was we were what " +
-    "when where which who why will with would you your").split(" ")
-);
-
 function ftsQuery(cue: string): string {
   const words = cue.split(/\s+/).filter(Boolean);
-  const content = words.filter((w) => !STOP_WORDS.has(w.toLowerCase().replace(/[?.,;:!()"']/g, "")));
+  const english = isEnglish(cue);
+  const frequent = (w: string) => ENGLISH.has(w) || (!english && OTHER.has(w));
+  const content = words.filter((w) => !frequent(w.toLowerCase().replace(/[?.,;:!()"']/g, "")));
   return (content.length ? content : words)
     .map((w) => w.replace(/["']/g, ""))
     .map((w) => `"${w}"`)

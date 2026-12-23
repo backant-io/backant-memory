@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { definitions, findPlaces, prefetch, slowRepo } from "../../src/hooks/prefetch.js";
+import { compare, definitions, findPlaces, pauseIfSlow, prefetch } from "../../src/hooks/prefetch.js";
 import type { RecallHit } from "../../src/tools/memory/recall.js";
 
 const COOKIE = `import base64
@@ -48,6 +48,41 @@ beforeAll(() => {
   git("add", "."); git("commit", "-q", "-m", "x");
 });
 afterAll(() => { vi.unstubAllEnvs(); for (const d of [repo, config]) rmSync(d, { recursive: true, force: true }); });
+
+describe("compare: the words find candidates, the embedding model decides if the prompt is about them", () => {
+  const PROMPT = "How is the session cookie signed with the secret key when a key is rotated?";
+  /** A model that finds the candidates this near to the prompt. */
+  const judged = async (prompt: string, near: number, asked: string[] = []) => {
+    const embed = async (text: string) => { asked.push(text); return new Float32Array(text.includes("Query: ") ? [1, 0] : [near, Math.sqrt(1 - near * near)]); };
+    return prefetch(repo, prompt, await compare(repo, prompt, await findPlaces(repo, prompt), embed)).text;
+  };
+
+  it("shows no code when the words fit and the meaning does not", async () => {
+    expect((await ask(PROMPT)).text).toContain("sign_cookie");
+    expect(await judged(PROMPT, 0.2)).toBe("");
+  });
+
+  it("shows code when the meaning fits and the words alone are not sufficient", async () => {
+    const prompt = "Accounting says the refund of an invoice arrives two times";
+    expect((await ask(prompt)).text).toBe("");
+    expect(await judged(prompt, 0.6)).toContain("refund_invoice");
+  });
+
+  it("needs less nearness when the words fit very well", async () => {
+    expect(await judged("What does the bank get for an invoice?", 0.43)).toContain("charge_invoice");
+    expect(await judged("Why does the customer get the refund of an invoice two times?", 0.43)).toBe("");
+  });
+
+  it("gives the model the prompt and one outline of the candidates, and does not ask it when almost no word fits", async () => {
+    const asked: string[] = [];
+    await judged("The session with the lawyers about the new office lease and the parking spaces takes place tomorrow afternoon", 1, asked);
+    expect(asked).toEqual([]);
+    await judged(PROMPT, 1, asked);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toContain(PROMPT);
+    expect(asked[1]).toContain("src/session.py sign_cookie def sign_cookie(self, value, secret_key):");
+  });
+});
 
 describe("prefetch", () => {
   const PROMPT = "How is the session cookie signed with the secret key when a key is rotated?";
@@ -138,17 +173,17 @@ describe("prefetch", () => {
     vi.stubEnv("PATH", process.env.PATH!.replace(`${bin}:`, ""));
     expect(slow).toBe(true);
 
-    slowRepo(bin, repo).record(true);
-    expect(slowRepo(bin, repo).skip).toBe(false);
-    slowRepo(bin, repo).record(false); // a cold disk is slow one time
-    slowRepo(bin, repo).record(true);
-    expect(slowRepo(bin, repo).skip).toBe(false);
-    slowRepo(bin, repo).record(true);
-    expect(slowRepo(bin, repo).skip).toBe(true);
-    expect(slowRepo(bin, `${repo}/src`).skip).toBe(false);
+    pauseIfSlow(bin, repo).record(true);
+    expect(pauseIfSlow(bin, repo).skip).toBe(false);
+    pauseIfSlow(bin, repo).record(false); // a cold disk is slow one time
+    pauseIfSlow(bin, repo).record(true);
+    expect(pauseIfSlow(bin, repo).skip).toBe(false);
+    pauseIfSlow(bin, repo).record(true);
+    expect(pauseIfSlow(bin, repo).skip).toBe(true);
+    expect(pauseIfSlow(bin, `${repo}/src`).skip).toBe(false);
     const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
     for (const f of readdirSync(join(bin, "slow-search"))) utimesSync(join(bin, "slow-search", f), dayAgo, dayAgo);
-    expect(slowRepo(bin, repo).skip).toBe(false);
+    expect(pauseIfSlow(bin, repo).skip).toBe(false);
     rmSync(bin, { recursive: true });
   });
 
@@ -162,6 +197,18 @@ describe("prefetch", () => {
     for (const p of ["commit this and open a pull request", "run the tests and tell me the result", "please make it shorter and more friendly", "continue with the next step", "deploy the website to production today", "you are fully responsible for this project now"]) {
       expect((await ask(p)).text, p).toBe("");
     }
+  });
+
+  it("gives a prompt in another language the same code", async () => {
+    // WHY: a word that is in no source file counted as evidence against the code, and in a German
+    // prompt this is almost each word. 1 of 36 German questions got code, against 36 of 36 in English.
+    for (const p of [
+      "Wie wird das Session-Cookie signiert, und was passiert mit dem alten Schlüssel, wenn ich SECRET_KEY ändere?",
+      "Comment est signé le cookie de session, et que devient l'ancienne clé quand je change SECRET_KEY ?",
+      "¿Cómo se firma la cookie de session y qué pasa con la clave antigua si cambio SECRET_KEY?",
+      "Как подписывается session cookie и что будет со старым ключом, если я изменю SECRET_KEY?",
+    ]) expect((await ask(p)).text, p).toContain("def sign_cookie(");
+    for (const p of ["Danke, das ist gut. Mach bitte weiter mit dem nächsten Punkt.", "Schreib den Text für den Kunden in einem freundlichen Ton", "Merci, continue avec le point suivant"]) expect((await ask(p)).text, p).toBe("");
   });
 
   it("finds a new file that is not committed: that is where the work is", async () => {

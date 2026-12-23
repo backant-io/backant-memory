@@ -1,8 +1,8 @@
 import { CLI_MEMORY_VERBS } from "./constants.js";
 import { createReadStream, readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { claudePaths } from "./paths.js";
 
 /**
  * `backant-memory usage` — measure adoption from Claude Code transcripts instead
@@ -225,7 +225,7 @@ export function renderUsageReport(r: UsageReport, opts: { days?: number } = {}):
   }
   out.push("");
   out.push(`CLI verbs (same store, no MCP round trip): ${CLI_MEMORY_VERBS.map((v) => `backant-memory ${v}`).join(", ")}`);
-  out.push("Note: 'via ToolSearch' counts sessions that had to load the tools before using them (deferred MCP). `backant-memory install` sets alwaysLoad to remove that step.");
+  out.push("Note: 'via ToolSearch' counts sessions that loaded the memory tools when they needed them. This is normal: the definitions stay out of all other sessions.");
   return out.join("\n");
 }
 
@@ -236,7 +236,7 @@ function pad(cells: Array<string | number>): string {
 
 /** Stream every transcript under `projectsDir` modified since `sinceMs`. */
 export async function scanTranscripts(opts: { projectsDir?: string; sinceMs: number } ): Promise<SessionUsage[]> {
-  const projectsDir = opts.projectsDir ?? join(homedir(), ".claude/projects");
+  const projectsDir = opts.projectsDir ?? join(claudePaths().dir, "projects");
   const out: SessionUsage[] = [];
   let projects: string[] = [];
   try { projects = readdirSync(projectsDir); } catch { return out; }

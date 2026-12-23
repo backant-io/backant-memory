@@ -281,12 +281,12 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
     process.stderr.write(`eval daemon on ${a.env.BACKANT_MEMORY_PORT} is down; stopping\n`);
     process.exit(3);
   }
-  if (EVAL_AGENT === "grok" && armName === "native") {
+  if (EVAL_AGENT === "grok" && a.settings?.autoMemoryEnabled) {
     return {
       task: task.id, kind: task.kind, arm: armName, rep, agent: EVAL_AGENT, model: EVAL_MODEL,
       ok: false, exit: 2, tokens: { input: 0, cache_read: 0, cache_create: 0, output: 0 }, total_tokens: 0,
       cost_usd: null, turns: null, duration_ms: 0, wall_ms: 0, denials: 0, result: null,
-      stderr: "native arm is Claude Code auto-memory; skipped under EVAL_AGENT=grok",
+      stderr: `${armName} uses the auto-memory of Claude Code; skipped under EVAL_AGENT=grok`,
     };
   }
   const dir = mkdtempSync(join(tmpdir(), "memeval-"));
@@ -482,7 +482,8 @@ async function systemArm(name, store) {
     }
     case "backant": {
       // Empty store of its own; port 9 has no daemon, so the hooks take the cold path on this store.
-      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9" };
+      // SAID=all: `claude -p` stands for a session with a person here, and the hook does not save the prompts of a program.
+      const env = { ...NO_NATIVE, BACKANT_MEMORY_HOME: store, BACKANT_MEMORY_PORT: "9", BACKANT_MEMORY_SAID: "all" };
       const hook = (f) => ({ hooks: [{ type: "command", command: `${NODE} ${join(dist, "hooks", f)}`, timeout: 10 }] });
       // Grok SessionStart matchers are "new"|"load"; Claude uses startup|clear|compact.
       const startMatcher = EVAL_AGENT === "grok" ? "new" : "startup|clear|compact";
@@ -526,7 +527,16 @@ async function systemArm(name, store) {
     }
     // As a user gets them: the text that `install` writes to CLAUDE.md, and the own text of
     // Claude Code. Nobody tells the agent to save, so these two show if it saves by itself.
-    case "product": return { ...await systemArm("backant", store), append: readFileSync(join(ROOT, "assets", "claude-md-section.md"), "utf8") };
+    // The text is the one of the build under test (`--dist`), so an edit during a run changes nothing.
+    case "product": {
+      const text = [join(dist, "..", "assets"), join(ROOT, "assets")].map((d) => join(d, "claude-md-section.md")).find((f) => existsSync(f));
+      return { ...await systemArm("backant", store), append: readFileSync(text, "utf8") };
+    }
+    // The same with the definitions of the nine tools in each model call (`alwaysLoad`, as `install` did up to 0.4.1).
+    case "product-loaded": {
+      const a = await systemArm("product", store);
+      return { ...a, mcp: { "backant-memory": { ...a.mcp["backant-memory"], alwaysLoad: true } } };
+    }
     // The same with no embedding model: entries are saved with no vector and found by their words.
     case "product-words": {
       const a = await systemArm("product", store);
@@ -534,6 +544,12 @@ async function systemArm(name, store) {
       return { ...a, env, mcp: { "backant-memory": { ...a.mcp["backant-memory"], env } } };
     }
     case "native-default": return { ...await systemArm("native", store), append: undefined };
+    // What a user has after `install`: the auto-memory of Claude Code is on by default, so both memories run.
+    case "product-native": {
+      const [a, n] = [await systemArm("product", store), await systemArm("native", store)];
+      const env = Object.fromEntries(Object.entries(a.env).filter(([k]) => !(k in NO_NATIVE)));
+      return { ...a, settings: n.settings, tools: [...new Set([...a.tools, ...n.tools])], allowWrite: true, env };
+    }
     default: throw new Error(`unknown system ${name}`);
   }
 }
@@ -574,7 +590,7 @@ async function cmdPasses() {
     // Fail loud: a system that saved nothing is the same as "none", and its rows
     // would look like a valid result.
     // Nobody tells product and native-default to save, so an empty store is a result there.
-    for (const s of systems.filter((x) => !["none", "code", "nudge", "product", "product-words", "native-default"].includes(x))) for (let rep = 0; rep < reps; rep++) {
+    for (const s of systems.filter((x) => !["none", "code", "nudge", "product", "product-loaded", "product-words", "product-native", "native-default"].includes(x))) for (let rep = 0; rep < reps; rep++) {
       const n = await storeRows(join(storeRoot, s, String(rep)));
       process.stderr.write(`${s} rep${rep}: ${n} rows in the store after pass${fi + 1}\n`);
       if (!n) throw new Error(`system ${s} rep${rep} has an empty store after pass${fi + 1}; its runs are not valid`);

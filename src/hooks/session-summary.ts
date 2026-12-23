@@ -1,4 +1,4 @@
-import { isHookEntry } from "./is-entry.js";
+import { isHookEntry, projectDir } from "./is-entry.js";
 import { cut } from "./clip.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -15,6 +15,7 @@ import { Embedder as OllamaEmbedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
 import { INJECTED_DIR } from "./prompt-recall.js";
 import { isAgentOrder, neutralize, noTags } from "../memory/neutralize.js";
+import { isTyped, promptOf, type TranscriptLine } from "./typed.js";
 import { contextLoad, loopWarning, readTail } from "../context-load.js";
 
 /**
@@ -66,28 +67,6 @@ export interface SessionSummary {
 /** Redact before the cut: a key that is cut has no known shape. */
 const clean = (t: string, max: number) => cut(redact(t).replace(/\s+/g, " ").trim(), max);
 
-interface TranscriptLine {
-  type?: string;
-  isSidechain?: boolean;
-  isMeta?: boolean;
-  isCompactSummary?: boolean;
-  timestamp?: string;
-  gitBranch?: string;
-  cwd?: string;
-  message?: { role?: string; content?: unknown };
-}
-
-function textOf(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((p): p is { type: string; text?: string } => !!p && typeof p === "object" && (p as { type?: string }).type === "text")
-      .map((p) => p.text ?? "")
-      .join("\n");
-  }
-  return "";
-}
-
 /** Pure: fold transcript JSONL lines into a summary; null when the session is too
  *  small to be worth a row. Ignores sidechains (subagents) and tool results. */
 export function summarizeTranscript(
@@ -110,21 +89,22 @@ export function summarizeTranscript(
   const commands = new Map<string, string>();
   for (const raw of lines) {
     if (!raw) continue;
-    let o: TranscriptLine;
-    try { o = JSON.parse(raw) as TranscriptLine; } catch { continue; }
+    let o: TranscriptLine & { gitBranch?: string };
+    try { o = JSON.parse(raw) as typeof o; } catch { continue; }
     // The summary of an earlier compaction is not a prompt of the user.
     if (o.isSidechain || o.isMeta || o.isCompactSummary) continue;
     if (o.gitBranch && !s.branch) s.branch = o.gitBranch;
     if (o.cwd && !s.cwd) s.cwd = o.cwd;
-    if (o.type === "user") {
+    // A message that the user typed during a turn is an attachment, and it is often the last request.
+    if (o.type === "user" || o.attachment) {
       const c = o.message?.content;
       const isToolResult = Array.isArray(c) && c.some((p) => p && typeof p === "object" && (p as { type?: string }).type === "tool_result");
       if (isToolResult) {
         for (const p of c as Array<{ tool_use_id?: string; is_error?: boolean }>) if (p?.is_error && p.tool_use_id) commands.delete(p.tool_use_id);
         continue;
       }
-      const t = textOf(c).trim();
-      if (t && !t.startsWith("<")) {
+      const t = promptOf(o).trim();
+      if (t && !/^(?:<|\[Request interrupted by user)/.test(t) && isTyped(o)) {
         if (!s.startedAt && o.timestamp) s.startedAt = o.timestamp;
         if (!isAgentOrder(t)) s.prompts.push(clean(t, MAX_PROMPT_CHARS));
       }
@@ -340,7 +320,7 @@ async function work(input: HookInput): Promise<void> {
   const lines = await readLines(input.transcript_path);
   const summary = summarizeTranscript(lines, { sessionId: input.session_id, reason: input.reason ?? input.hook_event_name ?? "unknown" });
   if (!summary) return;
-  const cwd = input.cwd ?? summary.cwd ?? process.cwd();
+  const cwd = projectDir(summary.cwd ?? input.cwd);
   const paths = resolvePaths();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   const client = new OllamaClient({ baseUrl: paths.ollamaUrl });

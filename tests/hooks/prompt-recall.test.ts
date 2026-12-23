@@ -83,7 +83,28 @@ describe("formatAge", () => {
 });
 
 describe("formatPromptRecall", () => {
-  it("renders hits with tier/type/age/id and a reinforce footer; episodes are compacted", () => {
+  const told = (content: string, created: string) => hit({ type: "user_said", content, created, sources: ["hook:UserPromptSubmit"] });
+
+  it("shows the words of the user with their time, oldest first: a later one replaces an earlier one", () => {
+    const out = formatPromptRecall("o/r", [told("The last deploy is Wednesday noon.", "2026-12-22T16:30:00Z"), told("The last deploy is Thursday 14:00.", "2026-12-22T09:05:00Z")], NOW);
+    expect(out.match(/\d{4}-\d\d-\d\d \d\d:\d\d: .*/g)!.map((l) => l.slice(18))).toEqual(["The last deploy is Thursday 14:00.", "The last deploy is Wednesday noon."]);
+    expect(out).toContain("a later one replaces an earlier one");
+    // Alone they need no instructions about cited files.
+    expect(out).not.toContain("cited files");
+    expect(formatPromptRecall("o/r", [hit({}), told("x", "2026-12-22T09:05:00Z")], NOW)).toMatch(/cited files[^]*earlier sessions/);
+  });
+
+  // WHY: above 10,000 characters Claude Code gives the model only a preview. 4 entries and 6 long messages were 10,320.
+  it("leaves out the last ones of many long messages, so the complete text stays below the limit of the client", () => {
+    const long = (i: number) => told(`message ${i} ${"long text ".repeat(120)}`, `2026-12-22T09:0${i}:00Z`);
+    const out = formatPromptRecall("o/r", [...Array.from({ length: 4 }, (_, i) => hit({ id: `h${i}`, content: "y".repeat(2000) })), ...[0, 1, 2, 3, 4, 5].map(long)], NOW);
+    expect(out.length).toBeLessThan(8_500);
+    expect(out).toContain("message 0");
+    expect(out).toContain("message 1");
+    expect(out).not.toContain("message 5");
+  });
+
+  it("renders hits with tier/type/age/id; episodes are compacted", () => {
     const out = formatPromptRecall("backant-io/x", [
       hit({}),
       hit({ id: "stm_2026-08-10_ab", tier: "stm", type: "episode", last_reinforced: "2026-08-10T00:00:00Z",
@@ -97,7 +118,9 @@ describe("formatPromptRecall", () => {
     expect(out).not.toContain('"situation"');
     expect(out).toContain("migrating db");
     expect(out).toContain("outcome: failure");
-    expect(out).toContain("memory_reinforce");
+    // WHY: a sentence here asked for a call to memory_reinforce. It moved an entry up by 0.02 and cost
+    // one or two more turns, each with the whole context (11% of the tokens of short code changes).
+    expect(out).not.toMatch(/\bcall\b/);
   });
   it("shows up to 3 cited sources so a hit can be confirmed with one targeted read", () => {
     // WHY: without the cited file the model re-searches the repo to confirm a hit,

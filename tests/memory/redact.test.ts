@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redact } from "../../src/memory/redact.js";
+import { redact, redactSpoken } from "../../src/memory/redact.js";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
 import { taskStateWrite } from "../../src/tools/memory/task-state-write.js";
@@ -137,5 +137,38 @@ describe("no secret reaches the store or the embedding call", () => {
     await db.all("PRAGMA wal_checkpoint(TRUNCATE)");
     await db.close();
     expect(readFileSync(file).includes(key)).toBe(false);
+  });
+});
+
+describe("redactSpoken", () => {
+  // WHY: the hook saves what a person says, and a person puts words between the name of a secret and its value.
+  it("hides a password or a key that a sentence tells", () => {
+    for (const s of [
+      "The staging password is S3cret!Pass99 and we must never write it to the log.",
+      "The password for the staging database is S3cret!Pass99, we need it for each deploy.",
+      "You have to log in to the shop with the user admin and the password S3cret!Pass99.",
+      "Das Passwort für die Datenbank ist Geheim123!x, wir brauchen es für jeden Deploy.",
+      "Always use admin / S3cret!Pass99 for the login of the staging shop.",
+      "We always connect with postgres://shop:S3cret!Pass99@db.example.com/shop for the reports.",
+      "Our API key for the mail service is 8f14e45fceea167a5a36dedd4bea2543, never print it.",
+      "The token of the release bot is 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d and only the CI should have it.",
+    ]) {
+      expect(redactSpoken(s), s).toContain("[redacted]");
+      expect(redactSpoken(s), s).not.toMatch(/S3cret|Geheim|8f14e45|9b1deb4d/);
+    }
+    expect(redactSpoken("Log in as admin with the password S3cret!Pass99. We deploy on Thursday.")).toBe("Log in as admin with the password [redacted]. We deploy on Thursday.");
+    expect(redactSpoken("Here is the password for staging. S3cret!Pass99")).toBe("Here is the password for staging. [redacted]");
+  });
+
+  it("keeps the facts about logins and keys", () => {
+    for (const s of [
+      "We store passwords with argon2id and a pepper from the vault.",
+      "The login uses OAuth2.1 with PKCE, never the implicit flow.",
+      "The token limit is 200k for claude-3-opus and 1M for the new one.",
+      "The password reset lives in src/auth2/reset.ts and in reset2.tsx.",
+      "The internal index only takes a tag such as 3.2.0+osier.1 as the key.",
+      "The key of a job is its shop number and the date 2026-12-22.",
+      "For the login of support use the mail address help2@example.com.",
+    ]) expect(redactSpoken(s), s).toBe(s);
   });
 });

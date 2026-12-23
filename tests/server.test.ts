@@ -51,8 +51,8 @@ describe("buildMemoryServer tool profiles", () => {
     expect(d.listToolNames().length).toBe(names.length);
   });
 
-  // WHY: alwaysLoad puts the core tool list in every context of every session and
-  // subagent, so each character is paid again and again. Say more in the skill, not here.
+  // WHY: a client with no tool search puts the core tool list in every context of every
+  // session, so each character is paid again and again. Say more in the skill, not here.
   it("core tool list stays below 4,500 characters", async () => {
     const s = await srv("core");
     const client = new Client({ name: "size", version: "1" });
@@ -60,7 +60,10 @@ describe("buildMemoryServer tool profiles", () => {
     await Promise.all([s.createMcpServer().connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(9);
-    expect(JSON.stringify(tools).length).toBeLessThan(4500);
+    expect(JSON.stringify(tools.map(({ _meta, ...t }) => t)).length).toBeLessThan(4500);
+    // WHY: Claude Code puts only these in each model call (530 tokens, all nine: 2,171). With none
+    // loaded, each session that saves or searches needs one more turn to load the tool first.
+    expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["memory_recall", "memory_write"]);
   });
 
   it("has no kairos-cycle wording in tool descriptions", async () => {

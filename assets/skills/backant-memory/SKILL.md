@@ -9,6 +9,7 @@ Repo-scoped, local-first memory from the `backant-memory` MCP server (per-sessio
 
 ## What happens automatically (no call needed)
 - **Every prompt** is recalled against: hits arrive as `## Memory recall — <repo>` with `[tier · type · age] … (id)`. Read them; older hits may be stale.
+- **What the user tells you** (a decision, a rule, a fact) is saved word for word, as type `user_said`. Do not save it again.
 - **Session start** injects the last session's summary ("Last session — resume here"), any handoff brief, and a digest of durable repo knowledge.
 - **PreCompact / session end** writes one deterministic `session_summary` (what happened — not what you learned).
 
@@ -21,10 +22,10 @@ Repo-scoped, local-first memory from the `backant-memory` MCP server (per-sessio
 ## After acting
 - `memory_write_episode {situation, action_type, action_taken, expected, outcome, evidence}` — every meaningful attempt, especially failures and surprises. epic_id/cycle_id optional.
 - `memory_write {tier:"stm"|"ltm", type, content, sources, reason?}` — `stm` for observations/hypotheses/anomalies; `ltm` ONLY for verified durable knowledge, with a reason. Do NOT write restatements of the diff, file listings, or anything greppable — write what is not derivable from the code (decisions and why, verified commands, gotchas, failure signatures, agreed conventions). Recall first so you reinforce instead of duplicating.
-- `memory_reinforce {id, factor?, reason?}` — a recalled memory proved right; defaults factor 1.2, reason 'act-cite'.
 - `procedure {action:"outcome", procedure_id, outcome, judge_confirmed, situation, action_type, evidence}` — whenever a runbook was applied; `{action:"propose", name, trigger, steps, depends_on_paths, sources}` after a VERIFIED success worth repeating.
 
 ## Curation (when reviewing memory, not every session)
+- `memory_reinforce {id, factor?, reason?}` — a memory proved right; defaults factor 1.2, reason 'act-cite'. It protects the entry from decay and moves it up a little.
 - `memory_edit {action:"revise"|"promote"|"demote", id, new_content?, reason}`.
 - `memory_graph {action:"propose"|"approve"|"reject"|"pending"|"list", ...}` — typed edges (related_to|contradicts|supports|supersedes|refines); approving a `supersedes` edge invalidates the superseded entry.
 - `memory_maintain {action:"decay_sweep"}` and `procedure {action:"sweep"}` — periodic hygiene only.

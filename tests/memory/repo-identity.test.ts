@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
-import { parseOriginUrl, deriveIdentity, sanitizeNamespace } from "../../src/memory/repo-identity.js";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseOriginUrl, deriveIdentity, readOrigin, sanitizeNamespace } from "../../src/memory/repo-identity.js";
 
 describe("parseOriginUrl", () => {
   it("parses ssh remotes", () => {
@@ -55,6 +58,22 @@ describe("parseOriginUrl", () => {
 describe("sanitizeNamespace", () => {
   it("maps disallowed chars to '-'", () => {
     expect(sanitizeNamespace("a.b/c d")).toBe("a-b-c-d");
+  });
+});
+
+describe("a git that is slow", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "slow-git-"));
+    writeFileSync(join(dir, "git"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
+    vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+  // WHY: "no answer in time" was read as "no origin", so the text of a repo on a slow disk went to the store of a folder.
+  it("gives an error and not the store of another place", () => {
+    expect(() => readOrigin(dir, 200)).toThrow(/git did not answer/);
+    expect(() => deriveIdentity(null, dir, 200)).toThrow(/git did not answer/);
   });
 });
 

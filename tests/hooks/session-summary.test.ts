@@ -59,6 +59,14 @@ describe("summarizeTranscript", () => {
     expect(rendered.length).toBeLessThan(1500);
   });
 
+  it("the last request is what the user typed last, also during a turn, and no text of the client", () => {
+    // WHY: in 8 of 38 real sessions "Last request" was an older message, so the next session went on with the wrong one.
+    const during = JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: "wait, use the staging key", origin: { kind: "human" } } });
+    const client = [user("[Request interrupted by user]"), JSON.stringify({ type: "user", origin: { kind: "auto-continuation" }, message: { role: "user", content: "Goal set: go on until all is green" } })];
+    const s = summarizeTranscript([...transcript(), during, ...client], { sessionId: "s1", reason: "other" })!;
+    expect(s.prompts).toEqual(["fix the auth token refresh bug in oauth.ts", "also run the tests", "wait, use the staging key"]);
+  });
+
   it("returns null for trivial sessions so the store is not filled with one-liners", () => {
     // WHY: a session with two turns and no edits teaches nothing worth recalling.
     expect(summarizeTranscript([user("hi there, quick question"), assistant([text("hello")])], { sessionId: "s2", reason: "other" })).toBeNull();

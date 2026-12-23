@@ -98,6 +98,24 @@ program.command("install")
     console.log(status === "already_running" || status === "started"
       ? `embeddings: ready (${model} at ${url})`
       : `embeddings: NOT ready. ${reason}\nThe memory works without them, but it finds entries by their words only, not by their meaning. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
+    if (opts.hook) console.log("next: 'backant-memory backfill' counts what you told Claude Code in the last 30 days, and with --write it saves that, so the memory is not empty at the start");
+  });
+
+program.command("backfill")
+  .description("save what you told Claude Code in the sessions on this disk: decisions, rules, facts, answers to its questions")
+  .option("--days <n>", "how far back", "30")
+  .option("--write", "save them; without this option it only counts")
+  .action(async (opts) => {
+    const days = Number(opts.days);
+    if (!(days > 0)) throw new Error(`--days must be a number above 0 (got ${opts.days})`);
+    const { backfill } = await import("./backfill.js");
+    const r = await backfill({ days, write: !!opts.write });
+    const repos = Object.entries(r.repos).sort((a, b) => b[1].found - a[1].found);
+    for (const [repo, n] of repos) console.log(`${String(opts.write ? n.saved : n.found).padStart(6)}  ${repo}`);
+    const sum = (k: "found" | "saved") => repos.reduce((a, [, n]) => a + n[k], 0);
+    if (r.gone) console.log(`${String(r.gone).padStart(6)}  left out: the folder is not there now, or its store did not open`);
+    for (const e of r.errors) console.error(`left out: ${e}`);
+    console.log(opts.write ? `saved ${sum("saved")} of ${sum("found")} messages; the others were there already` : `${sum("found")} messages in ${r.sessions} sessions. Nothing was saved: use --write to save them`);
   });
 
 program.command("uninstall").action(async () => {
@@ -118,11 +136,10 @@ program.command("print-config")
   .option("--client <c>", "claude|cursor|generic", "generic")
   .action((opts) => {
     const paths = resolvePaths();
-    // stdio = core tool profile (9 consolidated tools); alwaysLoad keeps them out
-    // of Claude Code's tool-search deferral. Add `"--tools","full"` to args for
+    // stdio = core tool profile (9 consolidated tools). Add `"--tools","full"` to args for
     // every legacy tool name.
     const stdio = { mcpServers: { "backant-memory": {
-      type: "stdio", command: defaultBinPath(), args: ["serve"], alwaysLoad: true } } };
+      type: "stdio", command: defaultBinPath(), args: ["serve"] } } };
     const http = { mcpServers: { "backant-memory": {
       type: "http", url: `http://127.0.0.1:${paths.port}/mcp`,
       headers: { Authorization: `Bearer ${ensureToken(paths.tokenPath)}` } } } };
@@ -181,6 +198,14 @@ program.command("recall")
       crossRepo: Boolean(opts.crossRepo),
     });
     for (const line of lines) console.log(line);
+  });
+
+program.command("said")
+  .description("list what you said that the hooks saved for this repo, newest first; 'forget <id>' deletes one")
+  .option("--k <n>", "how many", "20")
+  .action(async (opts) => {
+    const { openCliStore, runSaid } = await import("./memory-verbs.js");
+    for (const line of await runSaid(await openCliStore(), Number(opts.k) || 20)) console.log(line);
   });
 
 program.command("reinforce")

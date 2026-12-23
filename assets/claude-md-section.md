@@ -1,17 +1,18 @@
-## Persistent memory (backant-memory) — ALWAYS USE
+## Persistent memory (backant-memory)
 
-A vectorized long-term memory MCP server (`backant-memory`) is available in this session. Memory is repo-scoped: every project gets its own namespace automatically, resolved from your git origin. A background service keeps the embedding runtime warm so recall stays fast.
+This session has a long-term memory for this repo: the MCP server `backant-memory`.
 
-**Recall arrives automatically.** A `UserPromptSubmit` hook recalls against every prompt and injects the top hits as "## Memory recall — <repo>" (each line shows tier, type, age, id). Read them before acting; older entries may be stale. If a hit proves right, call `memory_reinforce(id, 1.2, "act-cite")`. For anything the automatic recall did not cover — a different angle, relationships, a concrete action — still call `memory_recall` (with `with_edges` for relationships, `id` for one entry) or `procedure` with `action: "grounding"` yourself.
+**Recall is automatic.** Each prompt brings what the memory knows about it, as "## Memory recall — <repo>". Read it before you act; an old entry can be out of date. When you need something that it did not bring, call `memory_recall` (`with_edges` for relationships, `id` for one entry), or `procedure` with `action: "grounding"` for a runbook.
 
-**Write after you learn.** After a verified outcome, decision, or surprise:
-- `memory_write_episode` — an attempted action with expected vs actual outcome and evidence.
-- `memory_write` with `tier: "stm"` — observations, hypotheses, anomalies; `tier: "ltm"` — only verified durable knowledge, with a reason.
-- `procedure` with `action: "propose"` — after a verified multi-step success worth repeating.
-Do NOT write restatements of the diff, file listings, or anything greppable — write what is not derivable from the code.
+**What the user tells you is saved automatically**, word for word (type `user_said`). Do not save it again.
 
-**Maintain.** Revise/promote/demote with `memory_edit`; relationships with `memory_graph`; `task_state` for long-running plans; `memory_maintain` for hygiene.
+**Session summaries are automatic.** The next session sees what happened in this one as "## Last session — resume here".
 
-**Session summaries are automatic.** A `PreCompact`/`SessionEnd` hook writes one deterministic `session_summary` per session (prompts, files touched, outcome); the next session sees it as "## Last session — resume here". It records what happened, not what you learned — durable lessons still need `memory_write` with `tier: "ltm"`.
+**Save what you found out yourself.** The next session starts with no knowledge of this one. When something surprised you or cost you time and the code does not show it (the cause of a failure, a command or a workaround that works here, a decision and why), save it with `memory_write` before you finish: `tier: "ltm"` for verified knowledge (with a reason), `tier: "stm"` for an observation or a hypothesis. Put the call in the same message as another tool call: alone it sends the whole context again.
+- `memory_write_episode` for an attempt that did not go as expected.
+- `procedure` with `action: "propose"` for steps that worked and that a later session needs again.
+Do not save a summary of the diff, a list of files or other things that a search finds.
+
+**Keep it correct.** `memory_edit` when an entry is wrong or old, `task_state` for a plan that takes more than one session.
 
 If the `backant-memory` tools are missing from a session, run `backant-memory doctor` in a terminal.

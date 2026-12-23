@@ -1,8 +1,7 @@
 import { join, dirname, resolve } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync } from "node:fs";
-import { defaultHome, nodePath, resolvePaths } from "../paths.js";
+import { claudePaths, defaultHome, nodePath, resolvePaths } from "../paths.js";
 import { ensureToken } from "../daemon/token.js";
 import { hasLaunchd, installService, uninstallService, type ExecFn } from "../daemon/launchd.js";
 import { registerMcpServer, unregisterMcpServer } from "./mcp-registration.js";
@@ -49,6 +48,7 @@ export const HOOKS: { event: HookEvent; file: string; what: string; timeout?: nu
   { event: "UserPromptSubmit", file: "prompt-recall", what: "auto-recall" },
   // A subagent gets no UserPromptSubmit: add the recall to its prompt. "Task" is the old tool name.
   { event: "PreToolUse", file: "prompt-recall", what: "subagent recall", matcher: "Agent|Task" },
+  { event: "PostToolUse", file: "prompt-recall", what: "answers to questions of the agent", matcher: "AskUserQuestion" },
   // Close the write side: a deterministic session summary at compaction and exit.
   { event: "PreCompact", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },
   { event: "SessionEnd", file: "session-summary", what: "summary", timeout: SESSION_SUMMARY_HOOK_TIMEOUT_S },
@@ -65,13 +65,13 @@ export const defaultBinPath = () => join(bundleDir, "../bin/backant-memory.js");
 export async function runInstall(o: InstallOptions = {}): Promise<InstallReport> {
   // Absolute: launchd starts the service in another folder.
   const home = resolve(o.home ?? resolvePaths().home);
-  const claudeDir = o.claudeDir ?? join(homedir(), ".claude");
+  const claudeDir = o.claudeDir ?? claudePaths().dir;
   // A wrong value must stop the install before it changes a file.
   if (o.compactWindow !== undefined) {
     assertCompactWindow(o.compactWindow);
     assertWindowFits(o.compactWindow, recentLoad(join(claudeDir, "projects")));
   }
-  const claudeJsonPath = o.claudeJsonPath ?? join(homedir(), ".claude.json");
+  const claudeJsonPath = o.claudeJsonPath ?? claudePaths().json;
   const assetDir = o.assetDir ?? defaultAssetDir();
   const port = o.port ?? 41414;
   const url = `http://127.0.0.1:${port}/mcp`;
@@ -92,14 +92,14 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   // serve`, which resolves the repo-scoped store for its own cwd (isolation +
   // kairos sharing). The launchd daemon stays up as the Ollama supervisor and
   // authenticated /digest + HTTP /mcp surface for other agents.
-  // alwaysLoad: with MCP tool search on (the default), a server's tools are
-  // deferred behind ToolSearch unless it opts out. Every session that used
-  // memory in the transcript audit had to ToolSearch for it first — pin it.
-  registerMcpServer({ claudeJsonPath, entry: { type: "stdio", command: binPath, args: ["serve"], alwaysLoad: true } });
+  // No alwaysLoad for the server: the server itself names the two tools that each session gets
+  // (src/server.ts), and Claude Code loads the other seven when a session needs one.
   mkdirSync(claudeDir, { recursive: true });
+  registerMcpServer({ claudeJsonPath, entry: { type: "stdio", command: binPath, args: ["serve"] } });
+  const section = readFileSync(join(assetDir, "claude-md-section.md"), "utf8").trim();
   upsertManagedBlock(
     join(claudeDir, "CLAUDE.md"),
-    readFileSync(join(assetDir, "claude-md-section.md"), "utf8").trim()
+    o.noHook ? withoutHooks(section) : section
   );
   installSkill(join(claudeDir, "skills"), assetDir);
   if (!o.noHook) {
@@ -115,9 +115,15 @@ export async function runInstall(o: InstallOptions = {}): Promise<InstallReport>
   return { token, port, url };
 }
 
+/** Without the hooks nothing is automatic: "do not save them again" would lose what the user says. */
+export const withoutHooks = (section: string): string => [
+  ...section.split("\n\n").filter((p) => !/^\*\*[^*]*automatic/.test(p)),
+  "**Recall and save yourself.** Call `memory_recall` at the start of a task and before a decision. Save the decisions, rules and facts that the user tells you with `memory_write`.",
+].join("\n\n");
+
 export async function runUninstall(o: InstallOptions = {}): Promise<void> {
-  const claudeDir = o.claudeDir ?? join(homedir(), ".claude");
-  const claudeJsonPath = o.claudeJsonPath ?? join(homedir(), ".claude.json");
+  const claudeDir = o.claudeDir ?? claudePaths().dir;
+  const claudeJsonPath = o.claudeJsonPath ?? claudePaths().json;
   await uninstallService({ exec: o.exec, launchAgentsDir: o.launchAgentsDir });
   unregisterMcpServer({ claudeJsonPath });
   removeManagedBlock(join(claudeDir, "CLAUDE.md"));

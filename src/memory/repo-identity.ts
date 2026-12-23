@@ -38,27 +38,33 @@ export function sanitizeNamespace(s: string): string {
   return s.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
+/** Synchronous, so a git that hangs must not hold a hook or the daemon: these give the short time. */
+export const GIT_FAST_MS = 1_000;
+const GIT_MS = 10_000;
+
 /** Read `git remote get-url origin` for a directory, or null if none / not a repo. */
-export function readOrigin(cwd: string): string | null {
-  return git(cwd, ["remote", "get-url", "origin"]);
+export function readOrigin(cwd: string, timeout = GIT_MS): string | null {
+  return git(cwd, ["remote", "get-url", "origin"], timeout);
 }
 
-function git(cwd: string, args: string[]): string | null {
+function git(cwd: string, args: string[], timeout: number): string | null {
   try {
     return execFileSync("git", args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 1000, // synchronous: a git that hangs must not hold a hook or the daemon
+      timeout,
     }).trim();
-  } catch {
+  } catch (err) {
+    // "No answer" is not "no repo": the text would go to the store of another place.
+    if ((err as NodeJS.ErrnoException).code === "ETIMEDOUT") throw new Error(`git did not answer in ${timeout / 1000} s in ${cwd}`);
     return null;
   }
 }
 
 /** The git directory that all worktrees of a repo share, or null outside a repo. */
-export function gitCommonDir(cwd: string): string | null {
-  const dir = git(cwd, ["rev-parse", "--git-common-dir"]);
+export function gitCommonDir(cwd: string, timeout = GIT_MS): string | null {
+  const dir = git(cwd, ["rev-parse", "--git-common-dir"], timeout);
   return dir ? resolve(cwd, dir) : null;
 }
 
@@ -86,8 +92,8 @@ function remoteKey(url: string): string | null {
  * A folder that is not in a repo is its own place: one shared key would show the
  * notes of one folder in all others, and a note that is not found does less harm.
  */
-function folderKey(cwd: string): string {
-  let path = gitCommonDir(cwd) ?? resolve(cwd);
+function folderKey(cwd: string, timeout?: number): string {
+  let path = gitCommonDir(cwd, timeout) ?? resolve(cwd);
   try { path = realpathSync.native(path); } catch { /* the folder is gone */ }
   const name = basename(basename(path) === ".git" ? dirname(path) : path);
   return `${SHARED_LOCAL_KEY}/${sanitizeNamespace(name)}-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`;
@@ -97,9 +103,9 @@ function folderKey(cwd: string): string {
  * Identity of a checkout. Without a github.com origin the store is one local file
  * for all, and `cwd` gives each repo its own key in it.
  */
-export function deriveIdentity(originUrl: string | null, cwd?: string): RepoIdentity {
+export function deriveIdentity(originUrl: string | null, cwd?: string, timeout?: number): RepoIdentity {
   const parsed = originUrl ? parseOriginUrl(originUrl) : null;
   if (parsed) return { ...parsed, isLocalOnly: false };
   if (cwd === undefined) return LOCAL;
-  return { ...LOCAL, repoKey: (originUrl && remoteKey(originUrl)) || folderKey(cwd) };
+  return { ...LOCAL, repoKey: (originUrl && remoteKey(originUrl)) || folderKey(cwd, timeout) };
 }

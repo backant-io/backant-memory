@@ -2,7 +2,9 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, sep } from "node:path";
+import { isEnglish, OTHER } from "../memory/languages.js";
 import { redactFile } from "../memory/redact.js";
+import { asQuestion } from "../ollama/embeddings.js";
 import type { RecallHit } from "../tools/memory/recall.js";
 import { deniedFiles } from "./denied.js";
 
@@ -31,6 +33,18 @@ const MIN_REL_SCORE = 0.35;
 const MIN_SIGNAL = 0.6;
 /** "commit this", "run the tests": fewer content words than this name a place only if a definition has their name. */
 const MIN_TERMS = 4;
+/** Below this signal the candidates are so weak that the embedding model is not asked. */
+const MIN_SIGNAL_TO_COMPARE = 0.3;
+/**
+ * The first definitions must be this near to the prompt (cosine); less when the words fit very
+ * well. Measured with the default model: another model has other numbers.
+ */
+const MIN_NEAR = 0.46;
+const MIN_NEAR_STRONG = 0.4;
+const STRONG_SIGNAL = 0.9;
+const COMPARED = 8;
+const COMPARED_CHARS = 120;
+const TASK = "Given a message to a coding agent, find the source code that the message is about";
 const GIT_TIMEOUT_MS = 2_000;
 const SLOW_LIMIT = 2;
 const SLOW_PAUSE_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +69,8 @@ const STOP = new Set((
 export interface Definition { file: string; name: string; start: number; end: number; lines: string[]; words: string[][] }
 /** What the memory says about a file. `weight` is 1 for the best hit, 1/2 for the second, and so on. */
 export interface Cited { lines: number[]; weight: number }
-export interface Places { files: Array<{ file: string; score: number }>; signal: number; vague: boolean; slow?: boolean }
+/** `near`: the cosine of the prompt and its candidates; not there when the model did not answer. */
+export interface Places { files: Array<{ file: string; score: number }>; signal: number; vague: boolean; slow?: boolean; near?: number }
 export const NO_PLACES: Places = { files: [], signal: 0, vague: true };
 
 const stem = (w: string) => (w.length > 5 ? w.replace(/(?:ing|ed|es|s)$/, "") : w.length > 4 ? w.replace(/s$/, "") : w);
@@ -63,7 +78,7 @@ const stem = (w: string) => (w.length > 5 ? w.replace(/(?:ing|ed|es|s)$/, "") : 
 /** Words of a text; camelCase and snake_case names give their parts and the whole name. */
 export function words(s: string): string[] {
   const out: string[] = [];
-  for (const raw of s.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) ?? []) {
+  for (const raw of s.match(/[\p{L}_][\p{L}0-9_]{2,}/gu) ?? []) {
     const parts = raw.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[\s_]+/).filter((p) => p.length > 2);
     for (const w of new Set([raw, ...parts].map((x) => x.toLowerCase()))) if (!STOP.has(w)) out.push(stem(w));
   }
@@ -164,10 +179,10 @@ export function warmUp(cwd: string): void {
  * A repo with some hundred MB of source is too large to search in 2 seconds, and each prompt
  * would wait for nothing. After two slow prompts in a row, do not try again for a day.
  */
-export function slowRepo(dir: string, cwd: string): { skip: boolean; record: (slow: boolean) => void } {
-  const file = join(dir, "slow-search", createHash("sha256").update(cwd).digest("hex").slice(0, 16));
+export function pauseIfSlow(dir: string, key: string, pause = SLOW_PAUSE_MS): { skip: boolean; record: (slow: boolean) => void } {
+  const file = join(dir, "slow-search", createHash("sha256").update(key).digest("hex").slice(0, 16));
   let n = 0;
-  try { if (Date.now() - statSync(file).mtimeMs < SLOW_PAUSE_MS) n = Number(readFileSync(file, "utf8")) || 0; } catch { /* not slow until now */ }
+  try { if (Date.now() - statSync(file).mtimeMs < pause) n = Number(readFileSync(file, "utf8")) || 0; } catch { /* not slow until now */ }
   return {
     skip: n >= SLOW_LIMIT,
     record(slow) {
@@ -182,7 +197,8 @@ export function slowRepo(dir: string, cwd: string): { skip: boolean; record: (sl
 export async function findPlaces(cwd: string, text: string): Promise<Places> {
   const prompt = text.replace(/\bpull requests?\b/gi, " ");
   const repoWords = new Set(words(basename(cwd)));
-  const terms = [...new Set(words(prompt))].filter((w) => !repoWords.has(w)).slice(0, MAX_TERMS);
+  const english = isEnglish(prompt);
+  const terms = [...new Set(words(prompt))].filter((w) => !repoWords.has(w) && (english || !OTHER.has(w))).slice(0, MAX_TERMS);
   if (terms.length < 2) return NO_PLACES;
   const strong = new Set((prompt.match(/[A-Za-z_][\w]*/g) ?? []).filter((w) => /_|[a-z][A-Z]|^[A-Z][A-Z0-9]{2,}$/.test(w)).map((w) => stem(w.toLowerCase())));
   const [tree, grep] = await Promise.all([
@@ -196,7 +212,8 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
     const m = /^100\d+ blob \w+\s+(\d+)\t(.+)$/.exec(l);
     if (m && isSource(m[2]!)) size.set(m[2]!, Number(m[1]));
   }
-  const avg = [...size.values()].reduce((a, b) => a + b, 0) / (size.size || 1);
+  // No sizes (the first git call was too slow): each file counts as one of mean size.
+  const avg = [...size.values()].reduce((a, b) => a + b, 0) / size.size || 1;
   const files = new Map<string, { tf: number[]; named: Set<number>; tests: boolean }>();
   for (const l of grep.split("\n")) {
     const a = l.indexOf(":"), b = l.indexOf(":", a + 1);
@@ -223,8 +240,9 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
     return df ? Math.log(1 + (n - df + 0.5) / (df + 0.5)) * (strong.has(t) ? 1.5 : 1) : 0;
   });
   const named = prompt.match(/[\w./-]+\.[a-z]{1,5}\b/g) ?? [];
-  // A word that no source file has is evidence that the prompt is not about this code.
-  const total = idf.reduce((a, b) => a + (b || Math.log(1 + n * 2)), 0) || 1;
+  // A word that no source file has is evidence that the prompt is not about this code. But code is
+  // English: in a prompt in another language such a word says nothing, and only the others count.
+  const total = idf.reduce((a, b) => a + (b || (english ? Math.log(1 + n * 2) : 0)), 0) || 1;
   const ranked = [...files].map(([file, f]) => {
     const base = basename(file).toLowerCase().replace(/[_-]/g, ""), dir = file.slice(0, -basename(file).length).toLowerCase();
     const len = 1.2 * (0.4 + (0.6 * (size.get(file) ?? avg)) / avg);
@@ -232,7 +250,7 @@ export async function findPlaces(cwd: string, text: string): Promise<Places> {
     // The prompt names this file: it is the first place, whatever the words say.
     return { file, score: score + (named.some((p) => file === p || file.endsWith(`/${p}`)) ? 2 * total : 0) };
   }).sort((x, y) => y.score - x.score || x.file.localeCompare(y.file));
-  return { files: ranked, signal: (ranked[0]?.score ?? 0) / total, vague: terms.length < MIN_TERMS && strong.size === 0 };
+  return { files: ranked, signal: (ranked[0]?.score ?? 0) / total, vague: (english ? terms : idf.filter(Boolean)).length < MIN_TERMS && strong.size === 0 };
 }
 
 /** Files that the hits name and the lines that they cite. Four hits that name all files say nothing: the first counts most. */
@@ -263,6 +281,28 @@ function readInside(cwd: string, file: string, denied: (path: string) => boolean
   } catch { return null; }
 }
 
+function readDefinitions(cwd: string, files: Array<{ file: string }>): Definition[] {
+  const denied = deniedFiles(cwd);
+  return files.slice(0, MAX_FILES).flatMap(({ file }) => { const t = readInside(cwd, file, denied); return t ? definitions(file, t) : []; });
+}
+
+/**
+ * The words find candidates, but they do not show if a prompt is about them: "is something
+ * keeping the mac awake" has words that some code has too. In 497 real prompts of one developer
+ * useful code was there for 118. With the words alone 32% of these got code, with the model 66%,
+ * and the share of prompts that got useless code changed little (40% to 45% of those with code).
+ * One text for all candidates is as good as one for each, in a third of the time.
+ */
+export async function compare(cwd: string, prompt: string, places: Places, embed: (text: string) => Promise<Float32Array>): Promise<Places> {
+  if (places.signal < MIN_SIGNAL_TO_COMPARE) return places;
+  const outline = rankDefinitions(prompt, readDefinitions(cwd, places.files)).slice(0, COMPARED)
+    .map(({ def }) => `${def.file} ${def.name} ${def.lines.slice(0, 2).join(" ")}`.replace(/\s+/g, " ").slice(0, COMPARED_CHARS)).join("\n");
+  if (!outline) return places;
+  // The model gives vectors of length 1.
+  const [q, code] = await Promise.all([embed(asQuestion(prompt, TASK)), embed(outline)]);
+  return { ...places, near: q.reduce((sum, x, i) => sum + x * code[i]!, 0) };
+}
+
 /** The part of a long definition that has most of the words of the prompt. */
 function bestWindow(d: Definition, query: Set<string>): Definition {
   if (d.lines.length <= MAX_DEF_LINES) return d;
@@ -282,14 +322,14 @@ function bestWindow(d: Definition, query: Set<string>): Definition {
  */
 export function prefetch(cwd: string, prompt: string, places: Places, hits: RecallHit[] = [], seen: Set<string> = new Set(), room = MAX_CONTEXT_CHARS): { text: string; ids: string[] } {
   const none = { text: "", ids: [] };
-  if (places.signal < MIN_SIGNAL) return none;
+  const { near } = places;
+  if (near === undefined ? places.signal < MIN_SIGNAL : near < (places.signal < STRONG_SIGNAL ? MIN_NEAR : MIN_NEAR_STRONG)) return none;
   const cited = placesFromHits(places.files.map((f) => f.file), hits);
-  const best = places.files.map((f) => ({ ...f, score: f.score * (1 + 0.3 * (cited.get(f.file)?.weight ?? 0)) })).sort((a, b) => b.score - a.score).slice(0, MAX_FILES);
-  const denied = deniedFiles(cwd);
-  const defs = best.flatMap(({ file }) => { const t = readInside(cwd, file, denied); return t ? definitions(file, t) : []; });
+  const best = places.files.map((f) => ({ ...f, score: f.score * (1 + 0.3 * (cited.get(f.file)?.weight ?? 0)) })).sort((a, b) => b.score - a.score);
+  const defs = readDefinitions(cwd, best);
   const ranked = rankDefinitions(prompt, defs, cited);
   const top = ranked[0];
-  if (!top || top.matched < 2 || (places.vague && !top.named)) return none;
+  if (!top || (near === undefined && (top.matched < 2 || (places.vague && !top.named)))) return none;
   const query = new Set(words(prompt));
   const id = (d: Definition) => `code:${d.file}:${d.name}`;
   // A class that holds a method which is there already would show it again.

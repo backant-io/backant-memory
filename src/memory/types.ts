@@ -15,6 +15,8 @@ export type MemoryType =
   | "product-fact"
   | "epic_outcome"
   | "procedure"
+  /** Words of the user, saved by the prompt hook. */
+  | "user_said"
   /** Deterministic per-session digest written by the PreCompact/SessionEnd hook. */
   | "session_summary";
 

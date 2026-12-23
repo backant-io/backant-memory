@@ -1,5 +1,5 @@
 import type { Client, InArgs, InValue } from "@libsql/client";
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -99,6 +99,12 @@ export async function openMemoryDb(opts: OpenOpts): Promise<MemoryDb> {
   // hook, and most hook runs (daemon up, Read, headless start) open no store. A
   // missing or broken driver is then an error that the hook can catch.
   const { createClient } = await import("@libsql/client");
+  // Private like the transcripts of Claude Code, because it holds the words of the user. The -wal file gets the same mode.
+  // 644 is what an older version left. Another mode was the decision of somebody.
+  if (!opts.syncUrl) try {
+    closeSync(openSync(opts.localPath, "a", 0o600));
+    if ((statSync(opts.localPath).mode & 0o777) === 0o644) chmodSync(opts.localPath, 0o600);
+  } catch { /* read-only, or of another owner */ }
   const busyTimeout = `PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 2000}`;
   const client = createClient({
     url: `file:${opts.localPath}`,

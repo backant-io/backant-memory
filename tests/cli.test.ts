@@ -49,9 +49,9 @@ describe("runInstall", () => {
     expect(entry.command.endsWith("bin/backant-memory.js")).toBe(true);
     expect(entry.command).toBe(binPath);
     expect(entry.args).toEqual(["serve"]);
-    // Pinned out of MCP tool-search deferral: otherwise the tools are invisible
-    // until the model happens to ToolSearch for them.
-    expect(entry.alwaysLoad).toBe(true);
+    // WHY: with alwaysLoad the definitions of all nine tools are in each model call (2,171 tokens, 10%
+    // of a short session). The server names the two that a session needs often.
+    expect(entry.alwaysLoad).toBeUndefined();
     const claudeMd = readFileSync(join(root, ".claude/CLAUDE.md"), "utf8");
     expect(claudeMd).toContain("backant-memory:start");
     // exactly ONE managed block after two installs
@@ -70,6 +70,9 @@ describe("runInstall", () => {
     expect(st.hooks.PreToolUse.length).toBe(1);
     expect(st.hooks.PreToolUse[0].matcher).toBe("Agent|Task");
     expect(st.hooks.PreToolUse[0].hooks[0].command).toContain("hooks/prompt-recall.js");
+    // The answers of the user to questions of the agent are decisions: saved after that tool only.
+    expect(st.hooks.PostToolUse).toHaveLength(1);
+    expect(st.hooks.PostToolUse[0].matcher).toBe("AskUserQuestion");
     expect(JSON.stringify(st.hooks.PreCompact).split("session-summary").length).toBe(2);
     expect(JSON.stringify(st.hooks.SessionEnd).split("session-summary").length).toBe(2);
     expect(st.hooks.SessionEnd[0].hooks[0].timeout).toBe(20);
@@ -158,12 +161,12 @@ describe("doctor hook checks", () => {
     const entry = (f: string, d = dir, node = process.execPath) => ({ hooks: [{ command: `"${node}" "${d}/${f}.js"` }] });
     for (const f of ["session-start-recall", "prompt-recall", "session-summary"]) writeFileSync(join(dir, `${f}.js`), "");
     const good = {
-      SessionStart: [entry("session-start-recall")], UserPromptSubmit: [entry("prompt-recall")], PreToolUse: [entry("prompt-recall")],
+      SessionStart: [entry("session-start-recall")], UserPromptSubmit: [entry("prompt-recall")], PreToolUse: [entry("prompt-recall")], PostToolUse: [entry("prompt-recall")],
       PreCompact: [entry("session-summary")], SessionEnd: [entry("session-summary")],
     };
     const failed = (hooks: unknown) => hookChecks(hooks).filter(([, ok]) => !ok).map(([name]) => name.split(" ")[1]);
     expect(failed(good)).toEqual([]);
-    expect(failed(undefined)).toHaveLength(5);
+    expect(failed(undefined)).toHaveLength(6);
     expect(failed({ ...good, PreToolUse: [] })).toEqual(["PreToolUse"]);
     expect(failed({ ...good, SessionEnd: [entry("session-summary", "/gone/hooks")] })).toEqual(["SessionEnd"]);
     expect(failed({ ...good, UserPromptSubmit: [entry("prompt-recall"), entry("prompt-recall")] })).toEqual(["UserPromptSubmit"]);

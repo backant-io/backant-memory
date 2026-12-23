@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "./files.js";
 
 const KEY = "backant-memory";
 
@@ -9,17 +9,16 @@ const KEY = "backant-memory";
  * shape (stdio for Claude Code, http for other agents); the installer decides.
  */
 export function registerMcpServer(o: { claudeJsonPath: string; entry: object }): void {
-  const j = existsSync(o.claudeJsonPath) ? JSON.parse(readFileSync(o.claudeJsonPath, "utf8")) : {};
+  const j = readJson(o.claudeJsonPath);
   j.mcpServers = j.mcpServers ?? {};
   j.mcpServers[KEY] = o.entry;
-  writeFileSync(o.claudeJsonPath, JSON.stringify(j, null, 2) + "\n");
+  writeJson(o.claudeJsonPath, j);
 }
 
 export function unregisterMcpServer(o: { claudeJsonPath: string }): void {
-  if (!existsSync(o.claudeJsonPath)) return;
-  const j = JSON.parse(readFileSync(o.claudeJsonPath, "utf8"));
+  const j = readJson(o.claudeJsonPath);
   if (j.mcpServers && KEY in j.mcpServers) {
     delete j.mcpServers[KEY];
-    writeFileSync(o.claudeJsonPath, JSON.stringify(j, null, 2) + "\n");
+    writeJson(o.claudeJsonPath, j);
   }
 }

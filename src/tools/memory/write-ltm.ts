@@ -4,6 +4,7 @@ import type { MemoryType } from "../../memory/types.js";
 import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import { insertWithFreshLtmId } from "../../memory/ltm-id.js";
+import { refuseUserSaid } from "./write-stm.js";
 
 export interface WriteLtmInput {
   type: MemoryType;
@@ -27,6 +28,7 @@ export async function writeLtm(deps: WriteLtmDeps): Promise<{
   weight: number;
   note?: string;
 }> {
+  refuseUserSaid(deps.input.type);
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const cycleId = deps.cycleId ?? UNTRACKED_CYCLE_ID;
   const repo = deps.repo ?? deps.db.repo;

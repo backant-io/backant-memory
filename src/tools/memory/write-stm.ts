@@ -5,6 +5,11 @@ import type { MemoryType } from "../../memory/types.js";
 import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 
+/** A later session obeys the words of the user, so an agent (or a page that it read) must not write or change such a row. */
+export function refuseUserSaid(type: string): void {
+  if (type === "user_said") throw new Error("the type user_said is only for the words of the user, and the hook saves them. Use another type");
+}
+
 export interface WriteStmInput {
   type: MemoryType;
   content: string;
@@ -17,6 +22,8 @@ export interface WriteStmDeps {
   /** Repo key (owner/repo) to stamp; defaults to db.repo. */
   repo?: string;
   cycleId?: string;
+  /** Only the hook and the backfill set it: the text is what the user said. */
+  fromUser?: boolean;
   input: WriteStmInput;
   now?: () => Date;
 }
@@ -26,6 +33,7 @@ export async function writeStm(deps: WriteStmDeps): Promise<{
   weight: number;
   note?: string;
 }> {
+  if (!deps.fromUser) refuseUserSaid(deps.input.type);
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const date = now.slice(0, 10);
   const id = `stm_${date}_${randomBytes(4).toString("hex")}`;
