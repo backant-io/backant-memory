@@ -326,7 +326,10 @@ async function runOne(task, armName, rep, chain = null, armObj = null) {
       "--model", EVAL_MODEL,
       ...(a.append ? ["--append-system-prompt", a.append] : []),
       ...(a.tools.length ? ["--allowedTools", ...a.tools] : []),
+      // The second line: tools that reach the account or other sessions of the user. A run with no memory looked
+      // for "the 7:30 mail" in the cloud scheduled tasks of the account (1 call in 6,532 runs, a list only).
       "--disallowedTools", ...(a.allowWrite ? [] : ["Edit", "Write"]), "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
+      "RemoteTrigger", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "PushNotification", "SendMessage", "ListAgents", "SavePlugin", "Workflow",
     ];
     bin = "claude";
     // A busy machine starts a server slowly. The default limit of 30 s then drops the memory without an error.
