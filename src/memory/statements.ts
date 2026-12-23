@@ -125,7 +125,7 @@ async function withUpdates(db: MemoryDb, said: RecallHit[], minNear: number): Pr
     const later = await db.get<Omit<RecallHit, "sources" | "score"> & { sources: string; distance: number }>(
       `SELECT m.id, m.content, m.weight, m.sources, m.type, m.tier, m.created, m.last_reinforced, vector_distance_cos(m.embedding, o.embedding) AS distance
        FROM memory o JOIN memory m ON m.repo = o.repo AND m.type = o.type AND m.created > o.created
-       WHERE o.id = ? AND m.valid_to IS NULL AND m.embedding IS NOT NULL AND (instr(m.content, '?') = 0 OR instr(m.sources, 'AskUserQuestion') > 0)
+       WHERE o.id = ? AND o.embedding IS NOT NULL AND m.valid_to IS NULL AND m.embedding IS NOT NULL AND (instr(m.content, '?') = 0 OR instr(m.sources, 'AskUserQuestion') > 0)
        ORDER BY distance LIMIT 1`,
       [old.id]
     );
