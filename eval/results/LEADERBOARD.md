@@ -116,15 +116,26 @@ Runner: `EVAL_AGENT=claude`, `EVAL_MODEL=sonnet`, judge sonnet. Not comparable t
 
 What makes the difference: a turn sends the full context again, and the hook removes about half of the turns. It adds the current code of up to 8 functions to the prompt (two git calls and BM25, no model, no index).
 
-The complete product (hooks, the nine tools and the text in CLAUDE.md), on the 54 public questions (DEV and TEST), 2 repetitions, 324 runs, no failed run, build `cc97dc1`:
+The complete product (hooks, tools and the text in CLAUDE.md, as `install` of the final build sets it up), on the 54 public questions (DEV and TEST). The number to use: 4 repetitions, 432 runs, no failed run, build `10c7ed6`. The number of repetitions was set to 4 before the last two ran.
 
-| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | cost of the first repetition | correct |
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | cost of a new question | correct |
+|---|---|---|---|---|---|---|---|
+| `none` | 82.1K | | 5.5 | 15.7 s | $0.073 | | 109/216 |
+| **`product`** | **-24% [-33, -16]** | -34% / -26% / -12% | -45% [-51, -38] | -17% [-22, -13] | -23% [-32, -13] | -11% [-18, -3] | 114/216 |
+
+An earlier run of 324 runs with the build `cc97dc1` (2 repetitions) has the prompt hook alone in the same run:
+
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | cost of a new question | correct |
 |---|---|---|---|---|---|---|---|
 | `none` | 86.2K | | 5.9 | 17.1 s | $0.081 | | 51/108 |
 | `code`: the prompt hook only | -34% [-41, -26] | -42% / -32% / -26% | -49% [-54, -44] | -21% [-25, -17] | -28% [-34, -21] | -19% [-26, -13] | 58/108 |
 | `product` | -30% [-36, -23] | -41% / -26% / -20% | -49% [-54, -43] | -22% [-26, -17] | -24% [-30, -17] | -16% [-22, -10] | 54/108 |
 
-The tools and the text cost 4% of the tokens in these short sessions (`product` against `code` +6% [-1, +14]). This arm loads a tool only when the agent asks for it (ToolSearch, the standard of Claude Code). Up to this build `install` set `alwaysLoad`, which this arm did not have: the definitions of the nine tools add 2,027 tokens to each model call (first call of an empty session: 19,883 tokens with no server, 20,027 with tools on request, 22,054 with `alwaysLoad`). In 60 days of one developer (69 sessions, 3,118 subagents) the definitions in each call cost 0.46% and 1.17% of all input tokens, tools on request 0.17% and 0.91%. So `install` does not set it now. The server names the two tools that a session needs often, `memory_write` and `memory_recall`: with them the first call has 20,413 tokens, and a save needs no extra turn to load the tool. In the second repetition the prompt cache of the server has the same question already, so the first repetition is the true cost of a new question. The TEST part was used before, so this is no new confirmation.
+- The median tokens of the product are the same in both (48.8K and 49.3K). The difference comes from three tasks of one area (axum-1) with very long runs, also with no memory (up to 315K tokens).
+- The text and the tools add tokens in these short sessions: `product` against `code` +6% [-1, +14].
+- How many tools: the definitions of all nine tools add 2,171 tokens to each model call (first call of an empty session: 19,883 tokens with no server, 22,054 with all nine). `install` set `alwaysLoad` up to 0.4.1, and the `product` arm of the earlier run did not have it, so that run was too good for the product of that day. Now the server names the two tools that a session needs often, `memory_write` and `memory_recall` (20,413 tokens), and Claude Code loads the others on request. With none loaded (20,027 tokens) each save needs one more turn. In 60 days of one developer (69 sessions, 3,118 subagents) all nine cost 0.46% and 1.17% of the input tokens.
+- A new question: only the first repetition counts for its cost, because later the prompt cache of the server has the same question already.
+- The TEST part was used before, so this is no new confirmation of the code selection.
 
 Control: only the last sentence of the hook text ("open all the places together in one message, then answer"), with no code, gives -10% [-17, -4] tokens and 40/72 correct. So the code gives most of the gain.
 
@@ -222,9 +233,28 @@ Ideas for a better selection, measured as evidence lines shown, with no agent ru
 | words of the best functions added to the question | 54.5% | 32.0% | no |
 | 10 functions, no relative limit | 51.8% | 36.1% | no: 830 characters more |
 
-## Code-change tasks (Claude Code runner, 2026-12-22)
+## Code-change tasks (Claude Code runner, 2026-12-22 and 2026-12-23)
 
-`eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides. 2 repetitions, 72 runs, no failed run, build `f5cf655`.
+`eval/tasks/code-change.jsonl`: 12 tasks (flask, express) in 3 passes. The agent must repair a bug or add a behavior in its own clone, and a hidden test decides.
+
+The complete product, final build `10c7ed6`, 3 repetitions, 72 runs, no failed run:
+
+| arm | tokens | pass 1 / 2 / 3 | turns | time | cost | hidden test |
+|---|---|---|---|---|---|---|
+| `none` | 226K | | 12.0 | 35.2 s | $0.146 | 36/36 |
+| **`product`** | **-9% [-16, -2]** | -7% / -10% / -10% | -13% [-19, -6] | -16% [-22, -10] | -10% [-14, -5] | 36/36 |
+
+What the agent does for its memory decides this number:
+
+| build | tokens | sessions that saved a lesson | tokens of turns with only a memory call |
+|---|---|---|---|
+| `99e35f7`: no tool loaded, long text, "call memory_reinforce" (48 runs) | +4% [-12, +21] | 8 of 24, and 2 only reinforced | 24K for each run (11%) |
+| two tools loaded, "most tasks need no memory call" (60 runs) | -16% [-32, +1] | 2 of 30 | 1K |
+| `10c7ed6`: two tools loaded, the text says when a lesson is worth a save (72 runs) | -9% [-16, -2] | 12 of 36 | 10K (5%) |
+
+The lessons were good ("the sandbox blocks local ports, so the HTTP tests fail; test without a server"), so the text with the fewest tokens is not the best one. A lesson about running the tests rarely comes with a prompt about a bug, because the two texts are not similar. In interactive sessions the digest at the start can bring it, these headless runs have none.
+
+The prompt hook alone, 2 repetitions, 72 runs, no failed run, build `f5cf655`:
 
 | arm | tokens | turns | time | cost | hidden test |
 |---|---|---|---|---|---|

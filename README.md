@@ -40,11 +40,11 @@ Your agent also has the nine tools below, and the block `install` adds to your g
 
 ## What you save
 
-How do we know you can trust it: we asked Claude Code the same 54 questions about 6 public codebases, two times each, once plain and once with backant-memory installed, and a blind judge graded every answer. With backant-memory it used 30% fewer tokens, needed half as many turns and was 22% faster, and 54 of 108 answers were completely right against 51 of 108 for plain Claude Code. A question you ask for the first time costs 16% less.
+How do we know you can trust it: we asked Claude Code the same 54 questions about 6 public codebases, four times each, once plain and once with backant-memory installed, and a blind judge graded every answer. With backant-memory it used 24% fewer tokens, needed a bit more than half as many turns and was 17% faster, and 114 of 216 answers were completely right against 109 of 216 for plain Claude Code. A question you ask for the first time costs 11% less.
 
-@@FACTS@@
+The part you will probably notice first is that you can stop repeating yourself. We told Claude Code 20 decisions, rules and facts in passing, the way you do between two tasks, and asked it questions in new sessions that need them. With backant-memory 70 of 72 answers were right, with the auto-memory of Claude Code it was 50, and plain Claude Code got 0 because what you said last week is gone by then. An answer took 3.5 seconds on average where the auto-memory needed 9, and all these sessions together used 38% fewer tokens than plain Claude Code.
 
-You can write your prompts in German, French, Spanish, Italian or Dutch too: with the public questions in German the code from the prompt hook saved 31% of the tokens with the same number of right answers. These were short questions about code. When the agent had to change code and pass a hidden test it used @@FIX@@ fewer tokens on 12 tasks, and on a long task it reads a lot more code than 8 functions, so the share you save gets smaller.
+You can write your prompts in German, French, Spanish, Italian or Dutch too: with the public questions in German the code from the prompt hook saved 31% of the tokens with the same number of right answers. These were short questions about code. When the agent had to change code and pass a hidden test it was 16% faster with 9% fewer tokens, and on a long task it reads a lot more code than 8 functions, so the share you save gets smaller.
 
 The questions, the script and the numbers for 8 other memory systems are in [`eval/results/LEADERBOARD.md`](./eval/results/LEADERBOARD.md).
 
