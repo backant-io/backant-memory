@@ -6,6 +6,7 @@ import { openMemoryDb } from "../../../src/memory/libsql-db.js";
 import { writeStm } from "../../../src/tools/memory/write-stm.js";
 import { writeLtm } from "../../../src/tools/memory/write-ltm.js";
 import { recall, combineScores, type MemoryRowForScore } from "../../../src/tools/memory/recall.js";
+import { writeEpisode } from "../../../src/tools/memory/write-episode.js";
 import { Embedder } from "../../../src/ollama/embeddings.js";
 import { OllamaClient } from "../../../src/ollama/client.js";
 
@@ -20,10 +21,11 @@ async function setupDeterministic(embeddings: Record<string, Float32Array>) {
   const db = await openMemoryDb({ localPath: join(tempDir, ".index.db") });
   const client = new OllamaClient();
   vi.spyOn(client, "embed").mockImplementation(async ({ input }) => {
-    if (embeddings[input]) return embeddings[input];
+    const text = input.replace(/^Instruct: .*\nQuery: /, "");
+    if (embeddings[text]) return embeddings[text];
     return new Float32Array([0, 0, 0, 0]);
   });
-  return { db, embedder: new Embedder({ client, model: "test" }) };
+  return { db, client, embedder: new Embedder({ client, model: "test" }) };
 }
 
 describe("recall", () => {
@@ -38,6 +40,87 @@ describe("recall", () => {
     const r = await recall({ db, embedder, input: { cue: "freshness query", k: 5 } });
     expect(r.length).toBeGreaterThan(0);
     expect(r[0].content).toContain("freshness");
+  });
+
+  it("an episode does not push out a decision that is as near to the cue", async () => {
+    // WHY: an episode has weight 2 for a surprise. In a real store episodes took 39% of the shown rows, and 8% of them were useful.
+    const near = new Proxy({}, { get: () => new Float32Array([1, 0, 0, 0]) });
+    const { db, embedder } = await setupDeterministic(near);
+    await writeStm({ db, embedder, input: { type: "decision" as never, content: "The index of the store stays in one file.", sources: [] } });
+    await writeEpisode({ db, embedder, input: { situation: "The index of the store was slow", action_type: "fix", action_taken: "one file", expected: "success", outcome: "failure", evidence: "x", epic_id: "adhoc", cycle_id: "untracked" } as never });
+    const r = await recall({ db, embedder, input: { cue: "index of the store", k: 2 } });
+    expect(r.map((h) => h.type)).toEqual(["decision", "episode"]);
+    await db.close();
+  });
+
+  it("asks in the question form of the default model, and stores a text as it is", async () => {
+    // WHY: qwen3-embedding was trained with it. Without it the ranking of labelled real rows was much worse (nDCG 0.65 against 0.77).
+    const { db, client, embedder } = await setupDeterministic({});
+    await writeStm({ db, embedder, input: { type: "observation", content: "the store has one file", sources: [] } });
+    await recall({ db, embedder, input: { cue: "one file", k: 2 } });
+    vi.stubEnv("BACKANT_MEMORY_EMBEDDING_MODEL", "nomic-embed-text");
+    await recall({ db, embedder, input: { cue: "which file", k: 2 } });
+    vi.unstubAllEnvs();
+    expect(vi.mocked(client.embed).mock.calls.map(([c]) => c.input)).toEqual([
+      "the store has one file",
+      "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: one file",
+      "which file",
+    ]);
+    await db.close();
+  });
+
+  it("gives a row its cosine also when only its words found it", async () => {
+    // WHY: the vectors give the 50 nearest rows. In a larger store the row with the error code of the prompt
+    // was number 51, had a cosine of 0 and a score below the limit, so the prompt did not get it.
+    const near: Record<string, Float32Array> = { "why does ERR_QX7741 come back": new Float32Array([1, 0, 0, 0]), "ERR_QX7741 is the load balancer": new Float32Array([0.6, 0.8, 0, 0]) };
+    for (let i = 0; i < 55; i++) near[`other text ${i}`] = new Float32Array([0.7, 0.714, 0, 0]);
+    const { db, embedder } = await setupDeterministic(near);
+    for (const content of Object.keys(near).slice(1)) await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
+    const [first] = await recall({ db, embedder, input: { cue: "why does ERR_QX7741 come back", k: 4, min_score: 0.7 } });
+    expect(first!.content).toBe("ERR_QX7741 is the load balancer");
+    expect(first!.score).toBeCloseTo(0.3 + 1.2 * 0.6 + 0.1 + 0.05, 2);
+    await db.close();
+  });
+
+  it("leaves out rows below the lowest score, but not when only the words can decide", async () => {
+    const { db, client, embedder } = await setupDeterministic({ "near text": new Float32Array([1, 0, 0, 0]), "far text": new Float32Array([0, 1, 0, 0]), "the text": new Float32Array([1, 0, 0, 0]) });
+    for (const content of ["near text", "far text"]) await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
+    const found = async (min_score?: number) => (await recall({ db, embedder, input: { cue: "the text", k: 5, min_score } })).map((h) => h.content);
+    expect(await found()).toEqual(["near text", "far text"]);
+    expect(await found(0.7)).toEqual(["near text"]);
+    vi.mocked(client.embed).mockRejectedValue(new Error("down"));
+    await writeStm({ db, embedder, input: { type: "observation", content: "other", sources: [] } }); // no cached result
+    expect((await found(0.7)).sort()).toEqual(["far text", "near text"]);
+    await db.close();
+  });
+
+  it("finds a row with no vector by its words when the model answers again", async () => {
+    // WHY: it was saved while the model was down. libsql gives an error for the distance of NULL, so one such row stopped the complete search.
+    const { db, client, embedder } = await setupDeterministic(new Proxy({}, { get: () => new Float32Array([1, 0, 0, 0]) }));
+    await writeStm({ db, embedder, input: { type: "observation", content: "the balancer drops the header", sources: [] } });
+    vi.mocked(client.embed).mockRejectedValueOnce(new Error("down"));
+    await writeStm({ db, embedder, input: { type: "observation", content: "the balancer needs port 8443", sources: [] } });
+    expect(await db.all("SELECT id FROM memory WHERE embedding IS NULL")).toHaveLength(1);
+    const found = await recall({ db, embedder, input: { cue: "which port does the balancer need", k: 5 } });
+    expect(found.map((h) => h.content).sort()).toEqual(["the balancer drops the header", "the balancer needs port 8443"]);
+    await db.close();
+  });
+
+  it("a row that shares only function words with the cue does not win", async () => {
+    // Equal vectors: only the keyword part can separate the rows.
+    const { db, embedder } = await setupDeterministic(new Proxy({}, { get: () => new Float32Array([1, 0, 0, 0]) }));
+    await writeStm({ db, embedder, input: { type: "observation", content: "How do I know when it is the time to do it? What is it for?", sources: [] } });
+    await writeStm({ db, embedder, input: { type: "observation", content: "The cookie gets a new signature after a key rotation, and old sessions stay valid while the fallback list has the old key.", sources: [] } });
+    const r = await recall({ db, embedder, input: { cue: "How do I do it when the cookie is bad?", k: 2 } });
+    expect(r[0].content).toContain("cookie");
+    // The same in German: "wie", "das" and "ist" are in each second row.
+    await writeStm({ db, embedder, input: { type: "observation", content: "Wie weiß ich, wann es Zeit ist, das zu tun? Was ist das und für wen?", sources: [] } });
+    const de = await recall({ db, embedder, input: { cue: "Wie mache ich das, wenn das Cookie kaputt ist?", k: 2 } });
+    expect(de[0].content).toContain("cookie");
+    // A cue with only function words keeps its words, so the keyword part still works.
+    const only = await recall({ db, embedder, input: { cue: "what is it for", k: 2 } });
+    expect(only[0].content).toContain("What is it for");
+    await db.close();
   });
 
   it("filters by tier", async () => {
@@ -139,6 +222,17 @@ describe("recall", () => {
     expect(small.length).toBeLessThanOrEqual(big.length);
   });
 
+  it("a larger k is not cut to the k that filled the cache", async () => {
+    // WHY: the prompt hook recalls with k 4 and the tool text tells the model to
+    // ask again with a deeper k. The cache then gave back the same 4 rows.
+    const { db, embedder } = await setupDeterministic({});
+    for (const content of ["query a", "query b", "query c"]) {
+      await writeStm({ db, embedder, input: { type: "observation", content, sources: [] } });
+    }
+    expect((await recall({ db, embedder, input: { cue: "query", k: 1 } })).length).toBe(1);
+    expect((await recall({ db, embedder, input: { cue: "query", k: 3 } })).length).toBe(3);
+  });
+
   it("logs to memory_ops_log on cache miss only", async () => {
     const { db, embedder } = await setupDeterministic({
       "thing": new Float32Array([1, 0, 0, 0]),
@@ -229,6 +323,16 @@ describe("recall", () => {
     expect(opsRows.length).toBe(1);
   });
 
+  it("cache write failure (full disk) does not fail the recall", async () => {
+    const { db, embedder } = await setupDeterministic({ "x": new Float32Array([1, 0, 0, 0]) });
+    await writeStm({ db, embedder, input: { type: "observation", content: "x", sources: [] } });
+    await db.run(
+      "CREATE TRIGGER full BEFORE INSERT ON recall_cache BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    );
+    const r = await recall({ db, embedder, input: { cue: "x", k: 5 } });
+    expect(r.length).toBe(1);
+  });
+
   it("the live fusion scores a citation-boosted row above an identical plain row", async () => {
     // End-to-end proof that the flipped coefficient is load-bearing in PRODUCTION
     // recall(), not just in unit tests that pass weights explicitly. Both rows are
@@ -264,9 +368,9 @@ describe("combineScores", () => {
   // SHIPPED weights — mirror the live constants in recall.ts. The verdict term is
   // ACTIVE (W_VERDICT=0.05, recency ceded half its coefficient to 0.05) now that
   // reinforce bumps verdict_boost on every act-cite/dream-cite citation. These are
-  // the fusion recall() actually ships: 0.4·bm25 + 0.4·cos + 0.1·weight
+  // the fusion recall() actually ships: 0.3·bm25 + 1.2·cos + 0.1·weight
   // + 0.05·recency + 0.05·min(verdict_boost,5)/5.
-  const weights = { bm25: 0.4, cos: 0.4, weight: 0.1, recency: 0.05, verdict: 0.05 };
+  const weights = { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 };
   const nowMs = new Date("2026-05-13T00:00:00Z").getTime();
   const recencyDecayMs = 1000 * 60 * 60 * 24 * 30;
 
@@ -305,8 +409,8 @@ describe("combineScores", () => {
     expect(r[0].id).toBe("a");
     // SHIPPED fusion (verdict active at 0.05, recency ceded to 0.05):
     // cos = 1 - 0.2 = 0.8; bm25 = 0; weight = 1; recency = 1; verdict_boost = 0
-    // total = 0.4*0 + 0.4*0.8 + 0.1*1 + 0.05*1 + 0.05*(min(0,5)/5) = 0.32 + 0.1 + 0.05 = 0.47
-    expect(r[0].score).toBeCloseTo(0.47, 4);
+    // total = 0.3*0 + 1.2*0.8 + 0.1*1 + 0.05*1 + 0.05*(min(0,5)/5) = 0.96 + 0.1 + 0.05 = 1.11
+    expect(r[0].score).toBeCloseTo(1.11, 4);
   });
 
   it("ranks higher weight above lower weight when other scores match", () => {
@@ -380,8 +484,8 @@ describe("combineScores", () => {
     });
     // bm25Norm = 1 (only row, normalised against itself); cos = 0; weight = 0;
     // recency ≈ 0 (ancient); verdict term = 0.05 * min(5,5)/5 = 0.05
-    // total ≈ 0.4*1 + 0.05 = 0.45
-    expect(r[0].score).toBeCloseTo(0.45, 2);
+    // total ≈ 0.3*1 + 0.05 = 0.35
+    expect(r[0].score).toBeCloseTo(0.35, 2);
   });
 
   it("caps verdict_boost at 5 (boost of 10 scores the same as 5)", () => {
@@ -428,7 +532,7 @@ describe("combineScores", () => {
       }]]),
       // SHIPPED weights (verdict active at 0.05, recency ceded to 0.05) — this is
       // what recall_trace records, so it must mirror recall.ts's live constants.
-      weights: { bm25: 0.4, cos: 0.4, weight: 0.1, recency: 0.05, verdict: 0.05 },
+      weights: { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 },
       nowMs: new Date("2026-05-13T00:00:00Z").getTime(),
       recencyDecayMs: 1000 * 60 * 60 * 24 * 30,
       k: 10,
@@ -436,18 +540,18 @@ describe("combineScores", () => {
     expect(r).toHaveLength(1);
     // breakdown stores the WEIGHTED contribution (what moved the rank):
     // cos = 1 - 0.2 = 0.8, bm25 = 0, weight = 1, recency = 1, verdict_boost = 0
-    expect(r[0].breakdown.cos).toBeCloseTo(0.32, 4);      // 0.4 * 0.8
-    expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);        // 0.4 * 0
+    expect(r[0].breakdown.cos).toBeCloseTo(0.96, 4);      // 1.2 * 0.8
+    expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);        // 0.3 * 0
     expect(r[0].breakdown.weight).toBeCloseTo(0.1, 4);    // 0.1 * 1
     expect(r[0].breakdown.recency).toBeCloseTo(0.05, 4);  // 0.05 * 1
     expect(r[0].breakdown.verdict).toBeCloseTo(0, 4);     // 0.05 * (min(0,5)/5)
-    expect(r[0].score).toBeCloseTo(0.47, 4);
+    expect(r[0].score).toBeCloseTo(1.11, 4);
   });
 });
 
 describe("combineScoresWithBreakdown — verdict term", () => {
   // SHIPPED weights — mirror recall.ts. verdict active at 0.05; recency ceded to 0.05.
-  const weights = { bm25: 0.4, cos: 0.4, weight: 0.1, recency: 0.05, verdict: 0.05 };
+  const weights = { bm25: 0.3, cos: 1.2, weight: 0.1, recency: 0.05, verdict: 0.05 };
   const nowMs = new Date("2026-05-13T00:00:00Z").getTime();
   const recencyDecayMs = 1000 * 60 * 60 * 24 * 30;
 
@@ -478,8 +582,8 @@ describe("combineScoresWithBreakdown — verdict term", () => {
     expect(r).toHaveLength(1);
     // SHIPPED fusion: cos = 1 - 0.2 = 0.8; bm25 = 0; weight = 1; recency = 1;
     // verdict term value = min(5,5)/5 = 1, weighted at the active W_VERDICT=0.05.
-    expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);      // 0.4 * 0
-    expect(r[0].breakdown.cos).toBeCloseTo(0.32, 4);    // 0.4 * 0.8
+    expect(r[0].breakdown.bm25).toBeCloseTo(0, 4);      // 0.3 * 0
+    expect(r[0].breakdown.cos).toBeCloseTo(0.96, 4);    // 1.2 * 0.8
     expect(r[0].breakdown.weight).toBeCloseTo(0.1, 4);  // 0.1 * 1
     expect(r[0].breakdown.recency).toBeCloseTo(0.05, 4); // 0.05 * 1
     // The verdict field equals W_VERDICT*min(boost,5)/5 = 0.05*1 now that the
@@ -488,7 +592,7 @@ describe("combineScoresWithBreakdown — verdict term", () => {
     const b = r[0].breakdown;
     const sum = b.bm25 + b.cos + b.weight + b.recency + b.verdict;
     expect(sum).toBeCloseTo(r[0].score, 6); // breakdown sums to the fused score
-    expect(r[0].score).toBeCloseTo(0.52, 4); // 0.32 + 0.1 + 0.05 + 0.05
+    expect(r[0].score).toBeCloseTo(1.16, 4); // 0.96 + 0.1 + 0.05 + 0.05
   });
 
   it("caps the verdict component at 5 (boost of 10 == boost of 5)", async () => {

@@ -57,6 +57,28 @@ describe("recall cache", () => {
     await db.close();
   });
 
+  it("writeCache deletes a bounded slice of rows that can never be served again", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-test-"));
+    const db = await openMemoryDb({ localPath: join(tempDir, ".index.db") });
+    await db.batch(
+      Array.from({ length: 250 }, (_, i) => ({
+        sql: "INSERT INTO recall_cache (cue_hash, result, memory_seq_at_recall, created) VALUES (?, '[]', 3, 't')",
+        args: [`old${i}`],
+      }))
+    );
+    const count = async () => Number((await db.get<{ c: number }>("SELECT COUNT(*) AS c FROM recall_cache"))!.c);
+
+    await writeCache(db, "a", [], 4);
+    expect(await count()).toBe(51); // 200 of 250 deleted, "a" added
+    await writeCache(db, "b", [], 4);
+    expect(await count()).toBe(2);
+    // A slower process that read an older change_seq must not delete newer rows.
+    await writeCache(db, "c", [], 3);
+    expect((await readCache(db, "a"))?.memory_seq_at_recall).toBe(4);
+    expect((await readCache(db, "b"))?.memory_seq_at_recall).toBe(4);
+    await db.close();
+  });
+
   it("currentMemorySeq bumps on insert/update/delete to memory", async () => {
     tempDir = mkdtempSync(join(tmpdir(), "kairos-mem-test-"));
     const db = await openMemoryDb({ localPath: join(tempDir, ".index.db") });

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, isAbsolute, relative, resolve } from "node:path";
+import { nodePath } from "../paths.js";
 
 export const SERVICE_LABEL = "io.backant.memory";
 export type ExecFn = (cmd: string, args: string[]) => Promise<{ stdout: string; code: number }>;
@@ -23,7 +24,11 @@ export function logDir(dir?: string): string {
   return dir ?? join(homedir(), "Library/Logs/backant-memory");
 }
 
-export function renderPlist(o: { nodePath: string; cliPath: string; port: number; logDir: string }): string {
+const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const unescapeXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** `home`: the data home when it is not the default one. */
+export function renderPlist(o: { nodePath: string; cliPath: string; port: number; logDir: string; home?: string }): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -43,7 +48,8 @@ export function renderPlist(o: { nodePath: string; cliPath: string; port: number
   <key>ThrottleInterval</key><integer>10</integer>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>NODE_OPTIONS</key><string>--expose-gc</string>
+    <key>NODE_OPTIONS</key><string>--expose-gc</string>${o.home ? `
+    <key>BACKANT_MEMORY_HOME</key><string>${escapeXml(o.home)}</string>` : ""}
   </dict>
   <key>SoftResourceLimits</key>
   <dict>
@@ -83,6 +89,13 @@ export function parsePlistProgramPath(xml: string): string | undefined {
   // renderPlist emits [nodePath, cliPath, "serve", …] — the script is second.
   const args = [...block[1].matchAll(/<string>([\s\S]*?)<\/string>/g)].map((m) => m[1].trim());
   return args.length > 1 ? args[1] : undefined;
+}
+
+/** Port and data home of an existing plist: a refresh after an update must keep them. */
+export function parsePlistSettings(xml: string): { port?: number; home?: string } {
+  const port = /<string>--port<\/string>\s*<string>(\d+)<\/string>/.exec(xml)?.[1];
+  const home = /<key>BACKANT_MEMORY_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(xml)?.[1];
+  return { port: port ? Number(port) : undefined, home: home ? unescapeXml(home) : undefined };
 }
 
 function isInsidePrefix(prefix: string, target: string): boolean {
@@ -130,10 +143,13 @@ export function shouldRewritePlist(o: {
   return o.plistProgramPath !== undefined && isInsidePrefix(o.installPrefix, o.plistProgramPath);
 }
 
+/** The service is launchd only. On another system the hooks open the store themselves. */
+export const hasLaunchd = process.platform === "darwin";
+
 function uid(): number { return process.getuid ? process.getuid() : 501; }
 
 export async function installService(
-  opts: { exec?: ExecFn; port?: number; launchAgentsDir?: string; logDir?: string; cliPath?: string } = {}
+  opts: { exec?: ExecFn; port?: number; launchAgentsDir?: string; logDir?: string; cliPath?: string; home?: string } = {}
 ): Promise<void> {
   const exec = opts.exec ?? defaultExec;
   const port = opts.port ?? 41414;
@@ -145,7 +161,7 @@ export async function installService(
   // only a back-compat fallback: under the global bin it is the bin shim, and
   // under npm postinstall it is dist/postinstall.js — both wrong for the plist.
   const cliPath = opts.cliPath ?? process.argv[1];
-  writeFileSync(plist, renderPlist({ nodePath: process.execPath, cliPath, port, logDir: ld }));
+  writeFileSync(plist, renderPlist({ nodePath: nodePath(), cliPath, port, logDir: ld, home: opts.home }));
   // launchd keeps the definition it loaded: bootstrap on a loaded job returns 5
   // and kickstart restarts the old one, so plist changes never take effect.
   // Boot it out first; "not loaded" is fine.

@@ -23,7 +23,10 @@ export function startSupervisor(opts: {
   const ensure = opts.ensure ?? ensureOllamaRunning;
   const log = opts.log ?? ((m) => process.stderr.write(m + "\n"));
   let last: string | null = null;
+  let busy = false; // the download of a model takes longer than the interval
   const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
     try {
       const { status, reason } = await ensure();
       if (status !== last) {
@@ -32,7 +35,7 @@ export function startSupervisor(opts: {
       }
     } catch (err) {
       if (last !== "error") { log(`[supervisor] ollama check error: ${String(err)}`); last = "error"; }
-    }
+    } finally { busy = false; }
   }, interval);
   timer.unref();
   return { stop: () => clearInterval(timer) };

@@ -23,9 +23,10 @@ export async function edgePropose(deps: {
   const cycleId = deps.cycleId ?? UNTRACKED_CYCLE_ID;
 
   await deps.db.run(
-    `INSERT INTO memory_edges (from_id, to_id, edge_type, weight, status, reason, dream_source_id, created)
-     VALUES (?, ?, ?, 1.0, 'proposed', ?, ?, ?)`,
+    `INSERT INTO memory_edges (repo, from_id, to_id, edge_type, weight, status, reason, dream_source_id, created)
+     VALUES (?, ?, ?, ?, 1.0, 'proposed', ?, ?, ?)`,
     [
+      deps.db.repo,
       deps.input.from,
       deps.input.to,
       deps.input.type,

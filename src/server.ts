@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { MemoryDb } from "./memory/libsql-db.js";
 
 import { openMemoryDb } from "./memory/libsql-db.js";
+import { checkStale } from "./memory/staleness.js";
 import { OllamaClient } from "./ollama/client.js";
 import { Embedder } from "./ollama/embeddings.js";
 
@@ -40,6 +41,12 @@ import {
   procedureGrounding,
 } from "./tools/index.js";
 import { UNTRACKED_CYCLE_ID } from "./memory/constants.js";
+
+/**
+ * Claude Code has these two in each model call, and it loads the other seven when a session needs one.
+ * All nine are 2,000 tokens for each call, 10% of a short session. With none, a save costs one more turn.
+ */
+const ALWAYS_LOADED = new Set(["memory_write", "memory_recall"]);
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -103,14 +110,16 @@ export interface MemoryServer {
 const ACTION_TYPE_ENUM = ["fix", "merge", "implement", "review-feedback", "migrate", "investigate", "other"];
 const OUTCOME_ENUM = ["success", "failure", "partial"];
 
-const WRITE_EXCLUSIONS =
-  "Do NOT write restatements of the diff, file listings, generic language/framework facts, or anything greppable from the repo. " +
-  "Write what is NOT derivable from the code: decisions and why, verified commands, gotchas, failure signatures, conventions the team agreed.";
-
 function requireAction<T extends string>(input: any, allowed: readonly T[]): T {
   const a = input?.action;
   if (!allowed.includes(a)) throw new Error(`action must be one of ${allowed.join("|")} (got ${JSON.stringify(a)})`);
   return a;
+}
+
+/** The short tool texts do not list each field: a call that misses one must say which, not store a gap. */
+function requireFields(input: any, ...fields: string[]): void {
+  const missing = fields.filter((f) => input?.[f] === undefined);
+  if (missing.length) throw new Error(`${input.action} needs ${missing.join(", ")}`);
 }
 
 export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServer> {
@@ -131,9 +140,12 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
       if (!input?.reason || !String(input.reason).trim()) throw new Error("ltm writes require a reason (why this is durable, verified knowledge)");
       return writeLtm({ db, embedder, input });
     },
-    recall: async (input: any) => recall({ db, embedder, caller: "agent", input }),
-    recallWithEdges: async (input: any) => recallWithEdges({ db, embedder, input }),
-    recallById: async (input: any) => recallById({ db, id: input.id }),
+    recall: async (input: any) => checkStale(workspaceCwd, await recall({ db, embedder, caller: "agent", input })),
+    recallWithEdges: async (input: any) => checkStale(workspaceCwd, await recallWithEdges({ db, embedder, input })),
+    recallById: async (input: any) => {
+      const one = await recallById({ db, id: input.id });
+      return one && checkStale(workspaceCwd, [one])[0]!;
+    },
     recallByEdge: async (input: any) => recallByEdge({ db, input }),
     patternCheck: async (input: any) => patternCheck({ db, input }),
     reviseLtm: async (input: any) => reviseLtm({ db, embedder, dream_source_id: null, ...input }),
@@ -147,7 +159,7 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
       db, embedder, source: input.source,
       input: { ...input, epic_id: input.epic_id ?? "adhoc", cycle_id: input.cycle_id ?? UNTRACKED_CYCLE_ID },
     }),
-    edgePropose: async (input: any) => edgePropose({ db, input }),
+    edgePropose: async (input: any) => edgePropose({ db, input: { dream_source_id: null, ...input } }),
     edgeApprove: async (input: any) => edgeApprove({ db, edge_id: input.edge_id, approver_cycle: input.approver_cycle ?? UNTRACKED_CYCLE_ID }),
     edgeReject: async (input: any) => edgeReject({ db, edge_id: input.edge_id, reason: input.reason }),
     edgesPending: async (input: any) => edgesPending({ db, input: input ?? {} }),
@@ -162,15 +174,13 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
   const core: MemoryTool[] = [
     {
       name: "memory_recall",
-      description:
-        "Recall stored knowledge for this repo (hybrid BM25 + vector + weight + recency). An automatic recall already runs on every prompt; call this for a DIFFERENT angle, a deeper k, a specific id, or to walk relationships (with_edges). " +
-        "Use before re-deriving anything that may have history. Returns {hits, count, note?}; hits carry tier, type, age (last_reinforced) and id — older hits may be stale.",
+      description: "Search beyond the automatic recall, or by id.",
       inputSchema: { type: "object", required: ["cue"], properties: {
-        cue: { type: "string", description: "short cue, e.g. 'auth token refresh bug' (ignored when id is given)" },
+        cue: { type: "string" },
         k: { type: "number" }, tier: { type: "string", enum: ["any", "stm", "ltm"] },
         types: { type: "array", items: { type: "string" } },
-        id: { type: "string", description: "fetch one entry by id instead of searching" },
-        with_edges: { type: "boolean", description: "also walk approved edges from each hit" },
+        id: { type: "string" },
+        with_edges: { type: "boolean" },
         edge_depth: { type: "number" },
       } },
       handler: async (input: any) => {
@@ -186,23 +196,19 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "memory_write",
-      description:
-        "Write a memory for this repo. tier='stm' for observations, hypotheses, anomalies, retries (decays unless reinforced); tier='ltm' ONLY for verified, durable knowledge — after a confirmed outcome or decision, with a reason. " +
-        WRITE_EXCLUSIONS + " Check memory_recall first so you reinforce an existing entry instead of duplicating it.",
+      description: "Save what the code does not show; no diffs, file lists, duplicates. stm: unverified. ltm: verified, with reason.",
       inputSchema: { type: "object", required: ["tier", "type", "content", "sources"], properties: {
         tier: { type: "string", enum: ["stm", "ltm"] },
-        type: { type: "string", description: "observation|hypothesis|anomaly|retry|failure_signature|architecture|lesson|principle|priority|product-fact|convention|gotcha|..." },
+        type: { type: "string", description: "lesson, observation..." },
         content: { type: "string" },
-        sources: { type: "array", items: { type: "string" }, description: "where this came from: file paths, PR/issue ids, commands, URLs" },
-        reason: { type: "string", description: "required for ltm: why this is durable and verified" },
+        sources: { type: "array", items: { type: "string" } },
+        reason: { type: "string" },
       } },
       handler: async (input: any) => (input?.tier === "ltm" ? h.writeLtm(input) : h.writeStm(input)),
     },
     {
       name: "memory_write_episode",
-      description:
-        "Record an attempt at a decision point: what the situation was, what you did, what you expected vs what happened, and the evidence. Weight is surprise-scaled (mismatch = 2x). Call after each meaningful action, especially failures and surprises. " +
-        "epic_id/cycle_id are optional (default adhoc/untracked) for interactive work.",
+      description: "Log an attempt, also a failed one.",
       inputSchema: { type: "object", required: ["situation", "action_type", "action_taken", "expected", "outcome", "evidence"], properties: {
         situation: { type: "string" },
         action_type: { type: "string", enum: ACTION_TYPE_ENUM },
@@ -217,17 +223,15 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "memory_reinforce",
-      description:
-        "A recalled memory proved right/useful in practice: bump its weight and citation (reason 'act-cite' also raises its ranking boost). Call this when a hit from an automatic or manual recall guided a correct action. factor defaults to 1.2, reason to 'act-cite'.",
+      description: "A recalled entry was right.",
       inputSchema: { type: "object", required: ["id"], properties: {
-        id: { type: "string" }, factor: { type: "number" }, reason: { type: "string", description: "'act-cite' (default) | 'dream-cite' | free text" },
+        id: { type: "string" }, factor: { type: "number" }, reason: { type: "string", enum: ["act-cite", "dream-cite"] },
       } },
       handler: h.reinforce,
     },
     {
       name: "memory_edit",
-      description:
-        "Change an existing memory's standing. action='revise': rewrite an LTM entry's content with an audit trail (needs new_content). action='promote': STM→LTM once evidence accumulated. action='demote': LTM→STM for revalidation when contradicted. Always give a reason.",
+      description: "revise: ltm text. promote: to ltm. demote: to stm.",
       inputSchema: { type: "object", required: ["action", "id", "reason"], properties: {
         action: { type: "string", enum: ["revise", "promote", "demote"] },
         id: { type: "string" }, new_content: { type: "string" }, reason: { type: "string" },
@@ -241,17 +245,16 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "memory_graph",
-      description:
-        "Relationships between memories (typed edges: related_to|contradicts|supports|supersedes|refines). action='propose' (from,to,type,reason) — lands as proposed; 'approve' (edge_id) — approving a supersedes edge invalidates the superseded entry; 'reject' (edge_id, reason); 'pending' — list proposals; 'list' (from?,to?,type?) — approved edges.",
+      description: "Edge types: related_to, contradicts, supports, refines, supersedes (new to old).",
       inputSchema: { type: "object", required: ["action"], properties: {
         action: { type: "string", enum: ["propose", "approve", "reject", "pending", "list"] },
         from: { type: "string" }, to: { type: "string" }, type: { type: "string" }, reason: { type: "string" },
         edge_id: { type: "number" }, approver_cycle: { type: "string" }, limit: { type: "number" },
-        dream_source_id: { type: ["string", "null"] },
+        dream_source_id: { type: "string" },
       } },
       handler: async (input: any) => {
         const a = requireAction(input, ["propose", "approve", "reject", "pending", "list"] as const);
-        if (a === "propose") return h.edgePropose(input);
+        if (a === "propose") { requireFields(input, "from", "to", "type", "reason"); return h.edgePropose(input); }
         if (a === "approve") return h.edgeApprove(input);
         if (a === "reject") return h.edgeReject(input);
         if (a === "pending") return { edges: await h.edgesPending(input) };
@@ -260,28 +263,26 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "procedure",
-      description:
-        "Prose runbooks that proved to work. action='grounding' (trigger, action_type) — call when STARTING an action: 'follow-this' results are validated, 'draft-verify' are unproven. action='propose' (name, trigger, steps, depends_on_paths, sources) — after a VERIFIED multi-step success worth repeating. action='outcome' (procedure_id, outcome, judge_confirmed, situation, action_type, evidence) — after applying one. action='sweep' — mark runbooks stale whose depends_on_paths changed.",
+      description: "Runbooks. grounding(trigger, action_type): before work. outcome(outcome, judge_confirmed, situation, action_type, evidence): after use. propose: a verified one.",
       inputSchema: { type: "object", required: ["action"], properties: {
         action: { type: "string", enum: ["grounding", "propose", "outcome", "sweep"] },
         trigger: { type: "string" }, action_type: { type: "string", enum: ACTION_TYPE_ENUM }, k: { type: "number" },
         name: { type: "string" }, steps: { type: "array", items: { type: "string" } },
         depends_on_paths: { type: "array", items: { type: "string" } }, sources: { type: "array", items: { type: "string" } },
         procedure_id: { type: "string" }, outcome: { type: "string", enum: OUTCOME_ENUM }, judge_confirmed: { type: "boolean" },
-        situation: { type: "string" }, evidence: { type: "string" }, cycle_id: { type: "string" }, epic_id: { type: ["string", "null"] },
+        situation: { type: "string" }, evidence: { type: "string" }, cycle_id: { type: "string" }, epic_id: { type: "string" },
       } },
       handler: async (input: any) => {
         const a = requireAction(input, ["grounding", "propose", "outcome", "sweep"] as const);
-        if (a === "grounding") return h.procedureGrounding(input);
-        if (a === "propose") return h.procedurePropose(input);
-        if (a === "outcome") return h.procedureOutcome(input);
+        if (a === "grounding") { requireFields(input, "trigger", "action_type"); return h.procedureGrounding(input); }
+        if (a === "propose") { requireFields(input, "name", "trigger", "steps", "depends_on_paths", "sources"); return h.procedurePropose(input); }
+        if (a === "outcome") { requireFields(input, "procedure_id", "outcome", "judge_confirmed", "situation", "action_type", "evidence"); return h.procedureOutcome(input); }
         return h.procedureSweep(input);
       },
     },
     {
       name: "task_state",
-      description:
-        "Durable plan state for long-running work (one row per epic, rewritten not appended, pinned while active). action='read' (epic_id?) — call when resuming; no epic_id lists active epics. action='write' — rewrite the plan at every significant state change: epic_id, title, status, plan[{step,status,note?}], open_threads, touched[{path,sha}], blockers.",
+      description: "Plans. read: no epic_id lists active. write: replaces all fields.",
       inputSchema: { type: "object", required: ["action"], properties: {
         action: { type: "string", enum: ["read", "write"] },
         epic_id: { type: "string" }, title: { type: "string" },
@@ -298,8 +299,7 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "memory_maintain",
-      description:
-        "Hygiene, not for every call. action='decay_sweep' — apply weight decay, archive faded STM, prune weak edges (periodic). action='pattern_check' (domains) — count failure_signatures/retries per domain to spot repeated failure patterns before retrying an approach.",
+      description: "Upkeep; past failures.",
       inputSchema: { type: "object", required: ["action"], properties: {
         action: { type: "string", enum: ["decay_sweep", "pattern_check"] },
         domains: { type: "array", items: { type: "string" } },
@@ -393,7 +393,7 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
       { capabilities: { tools: {} } }
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+      tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(ALWAYS_LOADED.has(t.name) && { _meta: { "anthropic/alwaysLoad": true } }) })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const tool = tools.find((t) => t.name === req.params.name);

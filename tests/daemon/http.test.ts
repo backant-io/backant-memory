@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildMemoryServer } from "../../src/server.js";
 import { startHttpDaemon } from "../../src/daemon/http.js";
+import { buildMemoryContext } from "../../src/memory/context.js";
+import { writeStm } from "../../src/tools/memory/write-stm.js";
 import type { Embedder } from "../../src/ollama/embeddings.js";
 
 let base: string, close: () => Promise<void>, kairosHome: string;
@@ -63,8 +65,18 @@ describe("http daemon", () => {
     expect(j.digest).toBe("");
   });
 
+  it("/digest?brief=1 gives only the handoff brief: a headless session wants no digest", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "bam-brief-cwd-"));
+    const { db } = await buildMemoryContext({ workspaceCwd: cwd, kairosHome, forceLocal: true, embeddingModel: "test-model" });
+    await writeStm({ db, embedder: fakeEmbedder, input: { type: "observation", content: "deploys go through make release", sources: [] } });
+    await db.close();
+    const get = async (q: string) => (await (await fetch(`${base}/digest?cwd=${encodeURIComponent(cwd)}${q}`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()).digest;
+    expect(await get("")).toContain("make release");
+    expect(await get("&brief=1")).toBe("");
+  });
+
   it("rejects /recall without a bearer token", async () => {
-    const r = await fetch(`${base}/recall?cwd=${encodeURIComponent(process.cwd())}&cue=x`);
+    const r = await fetch(`${base}/recall-prompt?cwd=${encodeURIComponent(process.cwd())}&cue=x`);
     expect(r.status).toBe(401);
   });
 
@@ -77,7 +89,7 @@ describe("http daemon", () => {
     const ctx = await buildMemoryContext({ workspaceCwd: gitless, embeddingModel: "test-model", forceLocal: true, kairosHome });
     await writeStm({ db: ctx.db, embedder: fakeEmbedder, input: { type: "observation", content: "use pnpm not npm here", sources: ["t"] } });
     await ctx.db.close();
-    const r = await fetch(`${base}/recall?cwd=${encodeURIComponent(gitless)}&cue=${encodeURIComponent("pnpm npm")}&k=3`, {
+    const r = await fetch(`${base}/recall-prompt?cwd=${encodeURIComponent(gitless)}&cue=${encodeURIComponent("pnpm npm")}&k=3`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
     expect(r.status).toBe(200);

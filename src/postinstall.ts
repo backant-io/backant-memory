@@ -6,6 +6,7 @@ import {
   installService,
   isGlobalNpmInstall,
   parsePlistProgramPath,
+  parsePlistSettings,
   shouldRewritePlist,
 } from "./daemon/launchd.js";
 
@@ -27,7 +28,7 @@ try {
     installPrefix: dirname(bundleDir),
   });
   if (rewrite) {
-    installService({ cliPath: join(bundleDir, "cli.js") }).then(
+    installService({ cliPath: join(bundleDir, "cli.js"), ...parsePlistSettings(existing!) }).then(
       () => process.stderr.write("[backant-memory] service refreshed after upgrade\n"),
       (e) => process.stderr.write(`[backant-memory] service refresh failed: ${e}\n`)
     );

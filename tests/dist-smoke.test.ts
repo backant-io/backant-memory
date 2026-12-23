@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -50,4 +50,25 @@ describe("dist smoke", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("the HTTP daemon keeps its global store in BACKANT_MEMORY_HOME", async () => {
+    // WHY: it opened ~/.claude/kairos/memory/.index.db for each data home, so a
+    // daemon on a test or second home wrote to the real store.
+    const dir = mkdtempSync(join(tmpdir(), "bm-dist-"));
+    const child = spawn("node", [join(DIST, "cli.js"), "serve", "--http", "--port", "0"], {
+      env: { ...process.env, HOME: join(dir, "user"), BACKANT_MEMORY_HOME: join(dir, "data"), BACKANT_MEMORY_DB: "" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stderr.on("data", (d) => { if (String(d).includes("listening")) resolve(); });
+        child.on("exit", () => reject(new Error("daemon exited")));
+      });
+      expect(existsSync(join(dir, "data/memory/.index.db"))).toBe(true);
+      expect(existsSync(join(dir, "user"))).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000); // a new process on a loaded machine: this test is not about time
 });

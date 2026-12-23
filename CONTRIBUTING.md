@@ -28,7 +28,7 @@ npx vitest run tests/tools/memory/recall.test.ts
 ```
 src/
   cli.ts             commander entry: serve, install, uninstall, status, doctor,
-                     usage, print-config and the four shell verbs
+                     usage, print-config and the shell verbs
   memory-verbs.ts    the shell verbs; each one delegates to a tool under src/tools
   server.ts          the MCP server: tool registry, core vs full profile, stdio and http
   tools/             one file per tool action; MCP and the CLI are two callers of these
@@ -37,7 +37,7 @@ src/
   hooks/             the three Claude Code hooks: session-start-recall,
                      prompt-recall, session-summary
   daemon/            launchd plist, supervisor, bearer token, http routes
-                     (/healthz, /digest, /recall, /mcp)
+                     (/healthz, /digest, /recall-prompt, /mcp)
   install/           what `install` writes: mcp registration, hooks,
                      the CLAUDE.md block, the skill
   ollama/            embedding client, model install, health, tier detection

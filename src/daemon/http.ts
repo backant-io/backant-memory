@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isMemoryBackendReachable } from "../ollama/health.js";
 import { buildMemoryContext } from "../memory/context.js";
-import { readOrigin, deriveIdentity } from "../memory/repo-identity.js";
+import { readOrigin, deriveIdentity, GIT_FAST_MS } from "../memory/repo-identity.js";
 import type { MemoryServer } from "../server.js";
-import type { MemoryDb } from "../memory/libsql-db.js";
+import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 
 interface DaemonOptions {
   server: MemoryServer;
@@ -42,8 +42,8 @@ export async function startHttpDaemon(opts: DaemonOptions) {
       // the auth gate (bearer required) because they expose memory content, and
       // both open the store repo-scoped to ?cwd — one daemon, many repos.
       const openStoreForCwd = async (cwd: string): Promise<MemoryDb> => {
-        const origin = readOrigin(cwd);
-        const key = deriveIdentity(origin).repoKey;
+        const origin = readOrigin(cwd, GIT_FAST_MS);
+        const key = deriveIdentity(origin, cwd, GIT_FAST_MS).repoKey;
         let db = digestDbCache.get(key);
         if (!db) {
           const ctx = await buildMemoryContext({
@@ -52,6 +52,7 @@ export async function startHttpDaemon(opts: DaemonOptions) {
             embeddingModel: opts.embeddingModel,
             forceLocal: true,
             kairosHome: opts.kairosHome,
+            busy: FAIL_FAST,
           });
           db = ctx.db;
           digestDbCache.set(key, db);
@@ -67,7 +68,7 @@ export async function startHttpDaemon(opts: DaemonOptions) {
           const cwd = url.searchParams.get("cwd") ?? "/";
           const db = await openStoreForCwd(cwd);
           const { buildDigestForCwd } = await import("../hooks/session-start-recall.js");
-          digest = await buildDigestForCwd(cwd, { db, embedder: opts.server.embedder });
+          digest = await buildDigestForCwd(cwd, { db, embedder: opts.server.embedder }, url.searchParams.has("brief"));
         } catch {
           /* digest must never break session start */
         }
@@ -76,10 +77,10 @@ export async function startHttpDaemon(opts: DaemonOptions) {
         return;
       }
 
-      // /recall is the warm path for the UserPromptSubmit hook: one cue, top-k
+      // /recall-prompt is the warm path for the UserPromptSubmit hook: one cue, top-k
       // hits for the caller's repo. Any failure returns {hits:[]} — a prompt is
       // never held up by memory.
-      if (url.pathname === "/recall" && req.method === "GET") {
+      if (url.pathname === "/recall-prompt" && req.method === "GET") {
         let hits: unknown[] = [];
         let repo = "";
         try {
@@ -90,8 +91,8 @@ export async function startHttpDaemon(opts: DaemonOptions) {
           if (cue) {
             const db = await openStoreForCwd(cwd);
             repo = db.repo;
-            const { recall } = await import("../tools/memory/recall.js");
-            hits = await recall({ db, embedder: opts.server.embedder, caller, input: { cue, k } });
+            const { recallForPrompt } = await import("../memory/statements.js");
+            hits = await recallForPrompt({ db, embedder: opts.server.embedder, caller, input: { cue, k } });
           }
         } catch {
           /* recall must never break a prompt */
@@ -119,9 +120,10 @@ export async function startHttpDaemon(opts: DaemonOptions) {
       }
       res.writeHead(404).end();
     } catch (err) {
+      console.error("[backant-memory] request failed:", err);
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: String(err) }));
+        res.end(JSON.stringify({ error: "internal error, see the log of the service" }));
       } else {
         res.end();
       }

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
 import { buildTraceResults, type ScoredHit } from "../../src/memory/recall-trace.js";
 import { sweepRecallTraces } from "../../src/memory/recall-trace.js";
+import { recall } from "../../src/tools/memory/recall.js";
 
 let tempDir: string;
 afterEach(() => { if (tempDir) rmSync(tempDir, { recursive: true, force: true }); });
@@ -197,6 +198,23 @@ describe("buildTraceResults", () => {
     const { results, misses } = buildTraceResults(ranked, 10);
     expect(results).toHaveLength(10);
     expect(misses).toHaveLength(3); // only ranks 11,12,13 exist
+  });
+});
+
+describe("retention", () => {
+  it("each recall deletes traces older than 30 days, and no younger one", async () => {
+    // WHY: the 30 days were only a function that nobody called. One real store kept 12,000
+    // old traces, and with the old cache rows they were 80% of its 216 MB.
+    const db = await open();
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const row = (cue: string, ts: string) => ({ sql: `INSERT INTO recall_trace (repo, caller, cue, k, results, timestamp) VALUES ('', 'cli', ?, 4, '[]', ?)`, args: [cue, ts] });
+    await db.batch([...Array.from({ length: 250 }, () => row("old", ago(31))), row("young", ago(29))]);
+    const embedder = { embed: async () => new Float32Array(1024).fill(1) } as any;
+    const old = async () => Number((await db.get<{ n: number }>("SELECT count(*) AS n FROM recall_trace WHERE cue = 'old'"))!.n);
+    await recall({ db, embedder, input: { cue: "one" } });
+    expect(await old()).toBe(50); // a slice, so a large backlog does not stop the prompt
+    await recall({ db, embedder, input: { cue: "two" } });
+    expect((await db.all<{ cue: string }>("SELECT cue FROM recall_trace ORDER BY id")).map((r) => r.cue)).toEqual(["young", "one", "two"]);
   });
 });
 

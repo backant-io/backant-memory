@@ -1,6 +1,7 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import { insertWithFreshLtmId } from "../../memory/ltm-id.js";
+import { refuseUserSaid } from "./write-stm.js";
 
 export interface PromoteDeps {
   db: MemoryDb;
@@ -19,6 +20,7 @@ export async function promote(deps: PromoteDeps): Promise<{ ltm_id: string }> {
     [deps.stm_id]
   );
   if (!src) throw new Error(`STM entry not found: ${deps.stm_id}`);
+  refuseUserSaid(src.type); // a long-term row can be revised
 
   const sources = JSON.parse(src.sources) as string[];
   sources.push(`promoted-from:${src.id}`);

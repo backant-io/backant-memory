@@ -145,7 +145,7 @@ describe("reinforce", () => {
       last_reinforced: "2026-05-13T00:00:00Z", verdict_boost: 6,
     };
     const cappedRow = { ...scoreRow, verdict_boost: 5 };
-    const weights = { bm25: 0.4, cos: 0.4, weight: 0.1, recency: 0.05, verdict: 0.05 };
+    const weights = { bm25: 0.3, cos: 0.6, weight: 0.1, recency: 0.05, verdict: 0.05 };
     const nowMs = new Date("2026-05-13T00:00:00Z").getTime();
     const at6 = combineScoresWithBreakdown({
       ftsRows: [{ id: e.id, bm25_score: -1 }], vecRows: [],

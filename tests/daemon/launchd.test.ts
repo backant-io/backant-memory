@@ -13,6 +13,7 @@ import {
   parsePlistProgramPath,
   shouldRewritePlist,
 } from "../../src/daemon/launchd.js";
+import { nodePath } from "../../src/paths.js";
 
 describe("renderPlist", () => {
   it("is deterministic and contains the survivability keys", () => {
@@ -126,8 +127,8 @@ describe("launchctl wrappers", () => {
     expect(content).toContain("<string>io.backant.memory</string>");
     expect(content).toContain("<string>55555</string>");
     expect(content).toContain(`${ld}/stdout.log`);
-    // node execPath + argv[1] (cli path) are embedded, not import.meta path math
-    expect(content).toContain(`<string>${process.execPath}</string>`);
+    // the node of PATH + argv[1] (cli path) are embedded, not import.meta path math
+    expect(content).toContain(`<string>${nodePath()}</string>`);
     expect(content).toContain(`<string>${process.argv[1]}</string>`);
     rmSync(dir, { recursive: true, force: true });
   });

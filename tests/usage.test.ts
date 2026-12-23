@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { formatPromptRecall } from "../src/hooks/prompt-recall.js";
 import { summarizeSessionLines, aggregateUsage, renderUsageReport } from "../src/usage.js";
 
 const L = (o: object) => JSON.stringify(o);
@@ -29,6 +30,30 @@ describe("summarizeSessionLines", () => {
     expect(s.sessionStartHook).toBe(true);
     expect(s.digestInjected).toBe(true);
     expect(s.userPrompts).toBe(1);
+  });
+});
+
+describe("automatic recall", () => {
+  // WHY: injected tokens are a cost. The report must show whether the agent then
+  // opened a file that a hit cites, and must not credit files it had open already.
+  // The text comes from the real formatter, so a format change breaks this test.
+  it("counts a cited file as used only when it is opened for the first time after the recall", () => {
+    const hit = (id: string, sources: string[]) => ({ id, tier: "ltm", type: "gotcha", content: "a fact", sources }) as any;
+    const text = formatPromptRecall("o/r", [hit("a", ["src/known.ts"]), hit("b", ["src/new.ts:12"]), hit("c", ["src/shell.ts"]), hit("d", ["src/never.ts"]), hit("e", [])], new Date());
+    const s = summarizeSessionLines([
+      asst([tool("Read", { file_path: "/w/src/known.ts" })]),
+      user("why does it fail"),
+      L({ type: "attachment", isSidechain: false, attachment: { type: "hook_additional_context", hookEvent: "UserPromptSubmit", content: ["other hook", text] } }),
+      asst([tool("Read", { file_path: "/w/src/known.ts" }), tool("Read", { file_path: "/w/src/new.ts" })]),
+      asst([tool("Read", { file_path: "/w/src/new.ts" }), tool("Bash", { command: "cat 'src/shell.ts' | head" })]),
+      asst([tool("Read", { file_path: "/w/src/xnever.ts" })]),
+      L({ type: "system", subtype: "compact_boundary", compactMetadata: { trigger: "auto" } }),
+      asst([tool("Read", { file_path: "/w/src/never.ts" })]), // the hit is gone from the context
+    ], "a");
+    expect(s.recall).toEqual({ prompts: 1, chars: text.length, hits: 5, citedNew: 3, citedOpened: 2 });
+    const report = renderUsageReport(aggregateUsage([s, s], { minTurns: 1 }));
+    expect(report).toContain("10 hits on 2 prompts");
+    expect(report).toContain("4 of 6 hits");
   });
 });
 

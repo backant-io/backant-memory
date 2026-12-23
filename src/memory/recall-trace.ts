@@ -77,11 +77,27 @@ export function traceInsertStatement(input: WriteTraceInput): { sql: string; arg
   };
 }
 
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Goes with each trace insert: deletes traces older than 30 days, a slice for each recall, so
+ * the first one stays inside the time limit of the prompt hook. No agent calls the sweep
+ * below, and one real store had 12,000 old traces (45 MB). The lowest ids are the oldest rows,
+ * so this never reads the full table.
+ */
+export function oldTracesStatement(now: string): { sql: string; args: string[] } {
+  return {
+    sql: `DELETE FROM recall_trace WHERE id IN
+            (SELECT id FROM (SELECT id, timestamp FROM recall_trace ORDER BY id LIMIT 200) WHERE timestamp < ?)`,
+    args: [new Date(Date.parse(now) - RETENTION_MS).toISOString()],
+  };
+}
+
 /** Retention sweep mirroring the decay-sweep pattern: drop trace rows older
  *  than 30 days. Best-effort; returns the number deleted. */
 export async function sweepRecallTraces(deps: { db: MemoryDb; now?: () => Date }): Promise<{ deleted_n: number }> {
   const now = (deps.now ?? (() => new Date()))();
-  const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
   const before = await deps.db.get<{ c: number }>(
     "SELECT COUNT(*) AS c FROM recall_trace WHERE timestamp < ?",
     [cutoff]

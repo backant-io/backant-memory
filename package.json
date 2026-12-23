@@ -1,6 +1,6 @@
 {
   "name": "backant-memory",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Local-first vectorized memory for AI agents — always-on MCP service",
   "type": "module",
   "exports": {
@@ -54,13 +54,13 @@
   "license": "Elastic-2.0",
   "dependencies": {
     "@libsql/client": "^0.17.3",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "commander": "^12.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsup": "^8.3.0",
     "typescript": "^5.6.0",
-    "vitest": "^2.1.0"
+    "vitest": "^4.1.12"
   }
 }

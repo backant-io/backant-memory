@@ -8,4 +8,4 @@ export const API_BASE_URL = "https://mcp.backant.io";
 
 /** The memory verbs the CLI exposes directly, without an MCP round trip. Named
  *  here so `usage` reports them and `cli.ts` registers them from one list. */
-export const CLI_MEMORY_VERBS = ["recall", "reinforce", "write", "episode"] as const;
+export const CLI_MEMORY_VERBS = ["recall", "said", "reinforce", "write", "episode", "adopt", "forget"] as const;

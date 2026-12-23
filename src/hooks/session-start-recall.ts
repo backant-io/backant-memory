@@ -1,4 +1,6 @@
-import { pathToFileURL } from "node:url";
+import { isHeadless, isHookEntry } from "./is-entry.js";
+import { clip } from "./clip.js";
+import { daemonGet } from "./daemon-get.js";
 import { readFileSync } from "node:fs";
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
@@ -6,9 +8,11 @@ import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { taskStateRead } from "../tools/memory/task-state-read.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { OllamaClient } from "../ollama/client.js";
-import type { MemoryDb } from "../memory/libsql-db.js";
+import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
-import { readLatestSessionSummary, buildLastSessionSection } from "./session-summary.js";
+import { readLatestSessionSummary, buildLastSessionSection, readStdin, takeRefill, type Refill } from "./session-summary.js";
+import { warmUp } from "./prefetch.js";
+import { forgetInjected } from "./prompt-recall.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
 
 /**
@@ -55,14 +59,21 @@ export function chooseCues(taskState: TaskStateForCues | null): string[] {
 
 /** Row types that get their own digest section (or are never embedded) and so
  *  must not also compete for the cue-recall lines. */
-const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state"]);
+const DIGEST_EXCLUDED_TYPES = new Set(["session_summary", "handoff_brief", "task_state", "user_said"]);
+
+const DIGEST_MAX_ROWS = 6;
+const DIGEST_MAX_CHARS = 300;
 
 export function buildRecallDigest(repo: string, hits: RecallHit[]): string {
-  hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type));
+  // The digest calls its rows durable knowledge. A captured answer is not verified: per-prompt recall shows it, with a label.
+  hits = hits.filter((h) => !DIGEST_EXCLUDED_TYPES.has(h.type) && !h.sources?.includes("capture:stop"));
   if (hits.length === 0) return "";
+  // Kept small on purpose: the digest is re-read on every turn of the session,
+  // and per-prompt recall brings the rows a task needs (eval 2026-12-11: the
+  // 12 full rows cost ~4K tokens per task and added no correct answers).
   const lines = dedupeById(hits)
-    .slice(0, 12)
-    .map((h) => `- (${h.type}) ${h.content}`);
+    .slice(0, DIGEST_MAX_ROWS)
+    .map((h) => `- (${h.type}) ${clip(h.content.replace(/\s+/g, " "), DIGEST_MAX_CHARS)}`);
   return `## Project memory — ${repo}\n\nRecalled durable knowledge for this repo (do not relearn):\n${lines.join("\n")}`;
 }
 
@@ -86,7 +97,9 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
   try {
     const { active } = await taskStateRead({ db, input: {} });
     const epic = active[0];
-    if (epic) return { title: epic.title, plan: epic.plan, touched: epic.touched };
+    // plan and touched are optional in the task_state schema: default them here,
+    // the one reader every digest goes through.
+    if (epic) return { title: epic.title ?? "", plan: epic.plan ?? [], touched: epic.touched ?? [] };
   } catch {
     /* Layer 1 task_state tool unavailable — fall back to fixed cues */
   }
@@ -103,11 +116,34 @@ async function readActiveTaskState(db: MemoryDb): Promise<TaskStateForCues | nul
  *
  * A handoff brief written by the daemon is prepended as the first section; a
  * store with no `handoff_brief` rows (any standalone install) adds nothing.
+ *
+ * `briefOnly` gives the handoff brief alone.
  */
+/**
+ * Headless sessions (`claude -p`, the SDK: agents) get the handoff brief only.
+ * Per-prompt recall brings what a task needs, and the digest is re-read on every
+ * turn (eval 2026-12-11: without it single tasks used 61% fewer tokens than no
+ * memory on memory-relevant tasks, against 57% with it, and control tasks no
+ * longer cost more). The brief stays: only an agent daemon writes one, for a
+ * headless agent that continues an epic after a reset, and it holds what not to
+ * try again. A store without a daemon has no brief, so it costs nothing there.
+ */
+export function wantsDigest(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !isHeadless(env);
+}
+
 export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
+  briefOnly = false,
 ): Promise<string> {
+  let handoffSection = "";
+  try {
+    handoffSection = buildHandoffSection(await readLatestHandoffBrief(server.db));
+  } catch {
+    /* no handoff yet — inject only the recall digest */
+  }
+  if (briefOnly) return handoffSection;
   const taskState = await readActiveTaskState(server.db);
   const cues = chooseCues(taskState);
   const hits: RecallHit[] = [];
@@ -118,18 +154,12 @@ export async function buildDigestForCwd(
           db: server.db,
           embedder: server.embedder,
           caller: "session-start",
-          input: { cue, k: 4 },
+          input: { cue, k: 4, not_types: [...DIGEST_EXCLUDED_TYPES] },
         })),
       );
     } catch {
       /* skip a cue that errors (e.g. embedder unavailable) */
     }
-  }
-  let handoffSection = "";
-  try {
-    handoffSection = buildHandoffSection(await readLatestHandoffBrief(server.db));
-  } catch {
-    /* no handoff yet — inject only the recall digest */
   }
   // The deterministic per-session summary written by the PreCompact/SessionEnd
   // hook: the "what was I doing" bridge for repos with no kairos epic.
@@ -143,13 +173,34 @@ export async function buildDigestForCwd(
   return [handoffSection, lastSessionSection, digest].filter(Boolean).join("\n\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isHookEntry("session-start-recall")) {
   void (async () => {
     // Hard deadline: whatever happens, never keep session start waiting > 5s.
-    const deadline = setTimeout(() => process.exit(0), 5000);
+    let refill: Refill = { facts: "", warning: "" };
+    const finish = (digest = ""): never => {
+      const context = [refill.facts, digest].filter(Boolean).join("\n\n");
+      // Claude Code shows systemMessage to the user and does not send it to the model.
+      if (refill.warning) process.stdout.write(JSON.stringify({ systemMessage: refill.warning, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }));
+      else if (context) process.stdout.write(context);
+      process.exit(0);
+    };
+    const deadline = setTimeout(() => finish(), 5000);
     deadline.unref();
-
+    // A compaction removes what the recall gave before: let it show again.
+    try {
+      // A caller that never closes stdin must not hold the digest back.
+      const raw = process.stdin.isTTY ? "" : await Promise.race([readStdin(), new Promise<string>((r) => setTimeout(() => r(""), 300))]);
+      const input = JSON.parse(raw || "{}") as { source?: string; session_id?: string };
+      if (input.source === "compact" && input.session_id) {
+        const { dbDir } = resolvePaths();
+        forgetInjected(dbDir, input.session_id);
+        // Also for headless sessions: the facts of this session that PreCompact kept.
+        refill = takeRefill(dbDir, input.session_id);
+      }
+    } catch { /* no hook input */ }
     const cwd = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+    warmUp(cwd);
+    const briefOnly = !wantsDigest();
 
     // Warm path: the always-on daemon answers /digest. That route now requires
     // the bearer token (it exposes memory content), so read the token file and
@@ -158,18 +209,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const paths = resolvePaths();
       const token = readFileSync(paths.tokenPath, "utf8").trim();
-      const res = await fetch(
-        `http://127.0.0.1:${paths.port}/digest?cwd=${encodeURIComponent(cwd)}`,
-        { signal: AbortSignal.timeout(800), headers: { Authorization: `Bearer ${token}` } },
-      );
-      if (res.ok) {
-        const { digest } = (await res.json()) as { digest?: string };
-        if (digest) process.stdout.write(digest);
-        process.exit(0);
-      }
-      // Non-OK (e.g. 401/500) → fall through to the cold path.
+      const { digest } = await daemonGet<{ digest?: string }>(paths.port, `/digest?cwd=${encodeURIComponent(cwd)}${briefOnly ? "&brief=1" : ""}`, token, 800);
+      finish(digest);
     } catch {
-      /* token unreadable or daemon down -> cold path */
+      /* token unreadable, daemon down or not OK (e.g. 401/500) -> cold path */
     }
 
     // Cold path: open the local replica directly and build the digest here.
@@ -180,14 +223,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         embeddingModel: paths.embeddingModel,
         forceLocal: true,
         kairosHome: paths.home,
+        busy: FAIL_FAST,
       });
-      const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
+      const client = new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 });
       const embedder = new Embedder({ client, model: paths.embeddingModel });
-      const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder });
-      if (digest) process.stdout.write(digest);
+      const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder }, briefOnly);
+      finish(digest);
     } catch {
       /* never block session start */
     }
-    process.exit(0);
+    finish();
   })();
 }

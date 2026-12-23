@@ -1,11 +1,13 @@
 import { Command } from "commander";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolvePaths } from "./paths.js";
 import { buildMemoryServer } from "./server.js";
 import { buildMemoryContext } from "./memory/context.js";
 import { startHttpDaemon } from "./daemon/http.js";
 import { startSupervisor, siblingIsHealthy } from "./daemon/supervisor.js";
-import { serviceStatus } from "./daemon/launchd.js";
+import { ensureEmbeddings } from "./ollama/health.js";
+import { hasLaunchd, serviceStatus } from "./daemon/launchd.js";
 import { runInstall, runUninstall, defaultBinPath } from "./install/installer.js";
 import { ensureToken } from "./daemon/token.js";
 
@@ -38,15 +40,15 @@ program.command("serve")
         ollamaUrl: paths.ollamaUrl,
         embeddingModel: paths.embeddingModel,
         toolProfile,
-        ...(dbOverride ? { memoryDbPath: dbOverride } : {}),
+        memoryDbPath: dbOverride || join(paths.dbDir, ".index.db"),
       });
       if (await siblingIsHealthy(port)) {
         process.stderr.write("healthy sibling already on port; exiting\n");
         process.exit(0);
       }
       const token = ensureToken(paths.tokenPath);
-      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel });
-      startSupervisor();
+      await startHttpDaemon({ server, port, token, version: pkg.version, embeddingModel: paths.embeddingModel, kairosHome: paths.home });
+      startSupervisor({ ensure: () => ensureEmbeddings({ url: paths.ollamaUrl, model: paths.embeddingModel }) });
       process.stderr.write(`backant-memory ${pkg.version} listening on 127.0.0.1:${port}\n`);
     } else {
       // stdio for Claude Code: resolve the repo-scoped store for THIS session's
@@ -65,6 +67,7 @@ program.command("serve")
               workspaceCwd: process.cwd(),
               embeddingModel: paths.embeddingModel,
               forceLocal: true,
+              kairosHome: paths.home,
             });
             return buildMemoryServer({
               workspaceCwd: process.cwd(),
@@ -84,9 +87,35 @@ program.command("install")
   .option("--no-hook")
   .option("--port <n>")
   .option("--refresh-service")
+  .option("--compact-window <tokens>", "set Claude Code autoCompactWindow: compact early, memory refills (250000 is the best in money: -27% tokens, -5% money against 500000 in a replay of real sessions)")
   .action(async (opts) => {
-    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined });
-    console.log(`installed: MCP at ${r.url}; run 'backant-memory status' to verify`);
+    const r = await runInstall({ noHook: !opts.hook, port: opts.port ? Number(opts.port) : undefined, compactWindow: opts.compactWindow ? Number(opts.compactWindow) : undefined });
+    console.log(hasLaunchd
+      ? `installed: MCP at ${r.url}; run 'backant-memory status' to verify`
+      : "installed: hooks, skill and MCP server. The always-on service is macOS only, so on this system each hook opens the store itself");
+    const { ollamaUrl: url, embeddingModel: model } = resolvePaths();
+    const { status, reason } = await ensureEmbeddings({ url, model, log: console.log });
+    console.log(status === "already_running" || status === "started"
+      ? `embeddings: ready (${model} at ${url})`
+      : `embeddings: NOT ready. ${reason}\nThe memory works without them, but it finds entries by their words only, not by their meaning. Repair this and run 'backant-memory install' again; 'backant-memory doctor' shows the state.`);
+    if (opts.hook) console.log("next: 'backant-memory backfill' counts what you told Claude Code in the last 30 days, and with --write it saves that, so the memory is not empty at the start");
+  });
+
+program.command("backfill")
+  .description("save what you told Claude Code in the sessions on this disk: decisions, rules, facts, answers to its questions")
+  .option("--days <n>", "how far back", "30")
+  .option("--write", "save them; without this option it only counts")
+  .action(async (opts) => {
+    const days = Number(opts.days);
+    if (!(days > 0)) throw new Error(`--days must be a number above 0 (got ${opts.days})`);
+    const { backfill } = await import("./backfill.js");
+    const r = await backfill({ days, write: !!opts.write });
+    const repos = Object.entries(r.repos).sort((a, b) => b[1].found - a[1].found);
+    for (const [repo, n] of repos) console.log(`${String(opts.write ? n.saved : n.found).padStart(6)}  ${repo}`);
+    const sum = (k: "found" | "saved") => repos.reduce((a, [, n]) => a + n[k], 0);
+    if (r.gone) console.log(`${String(r.gone).padStart(6)}  left out: the folder is not there now, or its store did not open`);
+    for (const e of r.errors) console.error(`left out: ${e}`);
+    console.log(opts.write ? `saved ${sum("saved")} of ${sum("found")} messages; the others were there already` : `${sum("found")} messages in ${r.sessions} sessions. Nothing was saved: use --write to save them`);
   });
 
 program.command("uninstall").action(async () => {
@@ -96,6 +125,7 @@ program.command("uninstall").action(async () => {
 
 program.command("status").action(async () => {
   const paths = resolvePaths();
+  if (!hasLaunchd) { console.log("the always-on service is macOS only; 'backant-memory doctor' checks the rest"); return; }
   const svc = await serviceStatus();
   const health = await siblingIsHealthy(paths.port);
   console.log(`service: ${svc}; http: ${health ? "healthy" : "unreachable"} (127.0.0.1:${paths.port})`);
@@ -106,11 +136,10 @@ program.command("print-config")
   .option("--client <c>", "claude|cursor|generic", "generic")
   .action((opts) => {
     const paths = resolvePaths();
-    // stdio = core tool profile (9 consolidated tools); alwaysLoad keeps them out
-    // of Claude Code's tool-search deferral. Add `"--tools","full"` to args for
+    // stdio = core tool profile (9 consolidated tools). Add `"--tools","full"` to args for
     // every legacy tool name.
     const stdio = { mcpServers: { "backant-memory": {
-      type: "stdio", command: defaultBinPath(), args: ["serve"], alwaysLoad: true } } };
+      type: "stdio", command: defaultBinPath(), args: ["serve"] } } };
     const http = { mcpServers: { "backant-memory": {
       type: "http", url: `http://127.0.0.1:${paths.port}/mcp`,
       headers: { Authorization: `Bearer ${ensureToken(paths.tokenPath)}` } } } };
@@ -147,7 +176,7 @@ program.command("usage")
     console.log(opts.json ? JSON.stringify(report, null, 2) : renderUsageReport(report, { days }));
   });
 
-// ---- the four memory verbs (spec: employees carry the CLI, never MCP) ----
+// ---- the memory verbs (spec: employees carry the CLI, never MCP) ----
 // Each opens the SAME repo-scoped store `serve` opens for stdio, so an effect
 // written here is found by the MCP tools that store serves, and vice versa.
 // Errors (store unreachable, bad enum, ltm without a reason) fall through to the
@@ -169,6 +198,14 @@ program.command("recall")
       crossRepo: Boolean(opts.crossRepo),
     });
     for (const line of lines) console.log(line);
+  });
+
+program.command("said")
+  .description("list what you said that the hooks saved for this repo, newest first; 'forget <id>' deletes one")
+  .option("--k <n>", "how many", "20")
+  .action(async (opts) => {
+    const { openCliStore, runSaid } = await import("./memory-verbs.js");
+    for (const line of await runSaid(await openCliStore(), Number(opts.k) || 20)) console.log(line);
   });
 
 program.command("reinforce")
@@ -220,6 +257,29 @@ program.command("episode")
       actionType: opts.actionType,
       epicId: opts.epicId,
     })));
+  });
+
+program.command("adopt")
+  .description("older rows of repos without a github.com origin that name no repo: list them, or give them to the repo of this folder")
+  .argument("[ids...]", "the ids that belong to this repo; with none, list the rows")
+  .option("--all", "all of them belong to this repo")
+  .action(async (ids, opts) => {
+    const { openCliStore, runAdopt, recallLines } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    const { rows, adopted } = await runAdopt(store, { ids, all: opts.all });
+    if (adopted === null) for (const l of recallLines(rows)) console.log(l);
+    else console.log(JSON.stringify({ repo: store.repo, adopted }));
+  });
+
+program.command("forget")
+  .description("delete a memory for good, with its vector, search row, history and edges")
+  .argument("[id]", "the id a recall printed")
+  .option("--match <text>", "instead of an id: each row of this repo that contains this exact text; only lists the ids unless --yes is given")
+  .option("--yes", "delete the rows that --match found")
+  .action(async (id, opts) => {
+    const { openCliStore, runForgetAll } = await import("./memory-verbs.js");
+    const store = await openCliStore();
+    console.log(JSON.stringify(await runForgetAll(store, { id, match: opts.match, yes: opts.yes })));
   });
 
 program.parseAsync().catch((err) => {

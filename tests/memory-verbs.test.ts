@@ -1,5 +1,7 @@
-import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { createClient } from "@libsql/client";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openMemoryDb } from "../src/memory/libsql-db.js";
@@ -8,12 +10,17 @@ import {
   humanAge,
   recallLines,
   runEpisode,
+  runForget,
   runRecall,
   runReinforce,
+  runSaid,
   runWrite,
   openCliStore,
   type CliStore,
 } from "../src/memory-verbs.js";
+import { reviseLtm } from "../src/tools/memory/revise-ltm.js";
+import { edgePropose } from "../src/tools/edges/propose.js";
+import { saveStatement } from "../src/memory/statements.js";
 import { CLI_MEMORY_VERBS } from "../src/constants.js";
 import { renderUsageReport } from "../src/usage.js";
 
@@ -200,10 +207,189 @@ describe("the four memory verbs the office CLI exposes", () => {
     }
   });
 
+  // WHY: serve and the hooks pass kairosHome from BACKANT_MEMORY_HOME. The verbs
+  // used to open the default ~/.claude/kairos instead, so an eval store and a
+  // hook never saw a CLI write.
+  it("opens BACKANT_MEMORY_HOME, the same home serve and the hooks use", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-verbs-home-"));
+    const repo = join(dir, "repo");
+    const home = join(dir, "home");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/example-owner/example-repo"], { cwd: repo });
+    const prevHome = process.env.BACKANT_MEMORY_HOME;
+    const prevDb = process.env.BACKANT_MEMORY_DB;
+    delete process.env.BACKANT_MEMORY_DB;
+    process.env.BACKANT_MEMORY_HOME = home;
+    try {
+      const s = await openCliStore(repo);
+      s.embedder = fakeEmbedder;
+      const written = await runWrite(s, {
+        tier: "stm", type: "observation", content: "quillwort home-scoped row", source: "s",
+      });
+      await s.db.close();
+      const again = await openCliStore(repo);
+      const row = await again.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [written.id]);
+      expect(row?.id).toBe(written.id);
+      await again.db.close();
+      expect(s.repo).toBe("example-owner/example-repo");
+      expect(existsSync(join(home, "memory", "ns-example-owner.db"))).toBe(true);
+    } finally {
+      if (prevHome === undefined) delete process.env.BACKANT_MEMORY_HOME;
+      else process.env.BACKANT_MEMORY_HOME = prevHome;
+      if (prevDb === undefined) delete process.env.BACKANT_MEMORY_DB;
+      else process.env.BACKANT_MEMORY_DB = prevDb;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // WHY: a user who finds private text in the store must be able to remove it for
+  // good: from the row, from search, from the history, from the logs and from the
+  // bytes of the file. A plain DELETE leaves the text in free pages and FTS segments.
+  it("forget deletes one row and leaves no byte of it in the file", async () => {
+    const s = await store();
+    const base = { tier: "ltm", type: "lesson", source: "s", reason: "r" };
+    const gone = await runWrite(s, { ...base, content: "grumblefoot private sentence about a person" });
+    const kept = await runWrite(s, { ...base, content: "ordinary lesson that stays" });
+    await reviseLtm({ db: s.db, embedder: s.embedder, id: gone.id, new_content: "wigglethorp second version", reason: "r", dream_source_id: null });
+    await edgePropose({ db: s.db, input: { from: gone.id, to: kept.id, type: "related_to", reason: "r", dream_source_id: null } });
+    await runRecall(s, { cue: "lesson" }); // fills the cache with copies of the content
+    expect(await runForget(s, { id: gone.id })).toEqual({ ids: [gone.id], other_rows: {}, deleted: true });
+
+    expect(await s.db.all("SELECT id FROM memory")).toEqual([{ id: kept.id }]);
+    expect(await s.db.all("SELECT rowid FROM memory_fts")).toHaveLength(1);
+    for (const t of ["ltm_history", "memory_edges", "recall_cache"]) expect(await s.db.all(`SELECT * FROM ${t}`), t).toHaveLength(0);
+    expect((await runRecall(s, { cue: "ordinary lesson" })).map((l) => JSON.parse(l).id)).toEqual([kept.id]);
+    await s.db.close();
+    const bytes = readFileSync(join(tempDir, "ns.db"));
+    for (const word of ["grumblefoot", "wigglethorp"]) expect(bytes.includes(word), word).toBe(false);
+    await expect(runForget(await store(), { id: "stm_none" })).rejects.toThrow(/no memory with id/);
+  });
+
+  it("forget --match lists and counts each place that holds the text, and --yes clears them all, also for a secret", async () => {
+    const s = await store();
+    const secret = "gh" + "p_" + "a1B2c3".repeat(6);
+    const { id } = await runWrite(s, { tier: "stm", type: "lesson", source: "s", content: "old row" });
+    const other = await runWrite(s, { tier: "stm", type: "lesson", source: "s", content: "other row" });
+    // Rows from a version before the redaction: write them past the adapter.
+    const raw = (sql: string) => s.db.raw.execute({ sql, args: [secret] });
+    await raw(`UPDATE memory SET content = 'key ' || ? WHERE id = '${id}'`);
+    await raw("INSERT INTO recall_trace (caller, cue, k, results, timestamp) VALUES ('x', ?, 1, '[]', '')");
+    await raw("INSERT INTO memory_ops_log (cycle_id, op, args, timestamp) VALUES ('c', 'recall', ?, '')");
+    await raw("INSERT INTO ltm_history (ltm_id, version, old_content, new_content, reason, timestamp) VALUES ('gone', 1, ?, 'n', 'r', '')");
+    const { edge_id } = await edgePropose({ db: s.db, input: { from: other.id, to: "x", type: "supports", reason: "r", dream_source_id: null } });
+    await raw(`UPDATE memory_edges SET reason = ? WHERE id = ${edge_id}`);
+    // Old rows have the column default repo = ''. A row of another repo is not ours to change.
+    await raw("INSERT INTO memory_edges (from_id, to_id, edge_type, status, reason, created) VALUES ('y', 'x', 'supports', 'approved', ?, '')");
+    await raw("INSERT INTO dream_bucket (id, hypothesis, sources, score, score_breakdown, generator, strategy_level, created) VALUES ('b', ?, '[]', 1, '{}', 'g', 's', '')");
+    await s.db.run("INSERT INTO memory_edges (repo, from_id, to_id, edge_type, status, reason, created) VALUES ('o/repo-b', 'y', 'x', 'supports', 'approved', 'theirs', '')");
+    await raw("INSERT INTO dream_rejected (id, hypothesis, sources, score, reason, rejected_at, rejected_by) VALUES ('d', 'h', '[]', 1, ?, '', '')");
+    const found = { ids: [id], other_rows: { ltm_history: 1, memory_edges: 2, dream_bucket: 1, dream_rejected: 1, recall_trace: 1, memory_ops_log: 1 } };
+    expect(await runForget(s, { match: secret })).toEqual({ ...found, deleted: false });
+    expect(await s.db.all("SELECT id FROM memory")).toHaveLength(2);
+    expect(await runForget(s, { match: secret, yes: true })).toEqual({ ...found, deleted: true });
+    expect(await s.db.all("SELECT id FROM memory")).toEqual([{ id: other.id }]);
+    expect((await s.db.all<{ reason: string | null }>("SELECT reason FROM memory_edges ORDER BY id")).map((e) => e.reason)).toEqual([null, null, "theirs"]); // the relations stay
+    await expect(runForget(s, {})).rejects.toThrow(/--match/);
+    await s.db.close();
+    expect(readFileSync(join(tempDir, "ns.db")).includes(secret)).toBe(false);
+  });
+
+  it("forget --match changes no row of another repo in the same file", async () => {
+    const s = await store();
+    await runWrite({ ...s, repo: "o/repo-b" }, { tier: "stm", type: "lesson", source: "s", content: "grumblefoot of the other repo" });
+    expect(await runForget(s, { match: "grumblefoot", yes: true })).toMatchObject({ ids: [] });
+    expect(await s.db.all("SELECT id FROM memory")).toHaveLength(1);
+    await s.db.close();
+  });
+
+  // WHY: the decay sweep deletes a row but not its copies in the cache and in the
+  // FTS segments. "Nothing found, success" would be false while they are there.
+  it("forget clears the copies in the cache and the search index when the row is gone already", async () => {
+    const s = await store();
+    const { id } = await runWrite(s, { tier: "stm", type: "lesson", source: "s", content: "lesson zqxgrumble private" });
+    await runRecall(s, { cue: "lesson" });
+    await s.db.batch([
+      { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
+      { sql: "DELETE FROM memory WHERE id = ?", args: [id] },
+    ]);
+    const inIndex = () => s.db.all("SELECT id FROM memory_fts_data WHERE instr(block, CAST('zqxgrumbl' AS BLOB))");
+    expect(await inIndex()).not.toHaveLength(0);
+    expect(await runForget(s, { match: "zqxgrumble" })).toEqual({ ids: [], other_rows: { recall_cache: 1 }, deleted: false });
+    expect(await s.db.all("SELECT cue_hash FROM recall_cache")).toHaveLength(1); // a dry run changes nothing
+    await runForget(s, { match: "zqxgrumble", yes: true });
+    expect(await s.db.all("SELECT cue_hash FROM recall_cache")).toHaveLength(0);
+    expect(await inIndex()).toHaveLength(0);
+    await s.db.close();
+  });
+
+  // WHY: secure_delete belongs to one connection, and the adapter opens a new one
+  // after SQLITE_BUSY. Set outside the batch it is lost there and the text stays.
+  it("forget still wipes the bytes when a lock forces a new connection, and deletes nothing when secure_delete is off", async () => {
+    const s = await store();
+    await s.db.close();
+    s.db = await openMemoryDb({ localPath: join(tempDir, "ns.db"), repo: s.repo, busyTimeoutMs: 10 });
+    const { id } = await runWrite(s, { tier: "stm", type: "lesson", source: "s", content: "grumblefoot private sentence" });
+    const noPragma = { ...s.db, batch: (st: Parameters<typeof s.db.batch>[0]) => s.db.batch(st.map((x) => (x.sql.startsWith("PRAGMA") ? { sql: "PRAGMA secure_delete=OFF" } : x))) };
+    await expect(runForget({ ...s, db: noPragma }, { id })).rejects.toThrow(/nothing was deleted/);
+    expect(await s.db.all("SELECT id FROM memory")).toHaveLength(1);
+
+    const locker = createClient({ url: `file:${join(tempDir, "ns.db")}` });
+    const lock = await locker.transaction("write");
+    let attempts = 0;
+    const counted = { ...s.db, batch: (st: Parameters<typeof s.db.batch>[0]) => { attempts++; return s.db.batch(st); } };
+    const reconnect = vi.spyOn(s.db.raw, "reconnect");
+    const done = runForget({ ...s, db: counted }, { id });
+    await new Promise((r) => setTimeout(r, 60));
+    await lock.rollback();
+    locker.close();
+    expect((await done).deleted).toBe(true);
+    expect(attempts).toBe(1);
+    expect(reconnect).toHaveBeenCalled(); // the retry did run on a new connection
+    await s.db.close();
+    expect(readFileSync(join(tempDir, "ns.db")).includes("grumblefoot")).toBe(false);
+  });
+
+  // WHY: a blocked checkpoint does not throw. A report of success would leave the
+  // text in the WAL file without a word.
+  it("forget fails loudly when a reader blocks the WAL cleanup, and a second run finishes it", async () => {
+    const s = await store();
+    await s.db.close();
+    s.db = await openMemoryDb({ localPath: join(tempDir, "ns.db"), repo: s.repo, busyTimeoutMs: 10 });
+    const { id } = await runWrite(s, { tier: "stm", type: "lesson", source: "s", content: "grumblefoot private sentence" });
+    const reader = createClient({ url: `file:${join(tempDir, "ns.db")}` });
+    const read = await reader.transaction("read");
+    await read.execute("SELECT count(*) FROM memory");
+    await expect(runForget(s, { id })).rejects.toThrow(/deleted: stm_.*-wal file\. Run the same command again/);
+    await read.rollback();
+    reader.close();
+    await expect(runForget(s, { id })).rejects.toThrow(/no memory with id/); // the row went the first time
+    for (const f of ["ns.db", "ns.db-wal"]) expect(readFileSync(join(tempDir, f)).includes("grumblefoot"), f).toBe(false);
+    await s.db.close();
+  });
+
+  // WHY: the hooks save the words of the user with no question, so the user must be able to see each of them.
+  it("said lists what the user said in this repo only, newest first, and a row that forget deleted is gone", async () => {
+    const s = await store();
+    const say = (text: string, day: number) => saveStatement(s.db, s.embedder, text, () => new Date(Date.UTC(2026, 11, day)));
+    await say("We deploy on Thursdays only.", 1);
+    const { id } = await say("The staging key is in the vault of the team.", 3);
+    await runWrite(s, { tier: "stm", type: "observation", source: "x", content: "the agent wrote this one" });
+    const other = await say("This was said in another repo.", 2);
+    await s.db.run("UPDATE memory SET repo = 'o/repo-b' WHERE id = ?", [other.id]);
+    const said = async (k = 20) => (await runSaid(s, k)).map((l) => JSON.parse(l).content);
+    expect(await said()).toEqual(["The staging key is in the vault of the team.", "We deploy on Thursdays only."]);
+    expect(await said(1)).toEqual(["The staging key is in the vault of the team."]);
+    await runForget(s, { id });
+    expect(await said()).toEqual(["We deploy on Thursdays only."]);
+    await s.db.close();
+  });
+
   it("usage names every verb the CLI registers, so the surface is discoverable from the report", () => {
     const report = renderUsageReport({
       totalSessions: 0, minTurns: 10, byEntrypoint: [], totalMemoryCalls: 0,
       totalAssistantTurns: 0, callsPer1kTurns: 0, memoryCallsByName: {}, topProjects: [],
+      recall: { prompts: 0, chars: 0, hits: 0, citedNew: 0, citedOpened: 0 },
     } as unknown as Parameters<typeof renderUsageReport>[0]);
     for (const verb of CLI_MEMORY_VERBS) {
       expect(report).toContain(`backant-memory ${verb}`);

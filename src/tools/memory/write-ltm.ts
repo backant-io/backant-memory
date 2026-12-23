@@ -1,9 +1,10 @@
 import type { MemoryDb } from "../../memory/libsql-db.js";
 import type { Embedder } from "../../ollama/embeddings.js";
 import type { MemoryType } from "../../memory/types.js";
-import { embeddingToJson } from "../../memory/embedding-util.js";
+import { vectorForSave } from "../../memory/late-vectors.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 import { insertWithFreshLtmId } from "../../memory/ltm-id.js";
+import { refuseUserSaid } from "./write-stm.js";
 
 export interface WriteLtmInput {
   type: MemoryType;
@@ -25,12 +26,14 @@ export interface WriteLtmDeps {
 export async function writeLtm(deps: WriteLtmDeps): Promise<{
   id: string;
   weight: number;
+  note?: string;
 }> {
+  refuseUserSaid(deps.input.type);
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const cycleId = deps.cycleId ?? UNTRACKED_CYCLE_ID;
   const repo = deps.repo ?? deps.db.repo;
 
-  const json = embeddingToJson(await deps.embedder.embed(deps.input.content));
+  const vector = await vectorForSave(deps.db, deps.embedder, deps.input.content);
 
   // Repo-scoped id + retry on PK conflict: the owner-namespace db holds many
   // repos and memory.id is global (kairos#28 — a second repo's first row of a
@@ -41,7 +44,7 @@ export async function writeLtm(deps: WriteLtmDeps): Promise<{
         sql: `INSERT INTO memory
                 (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                  dream_citations, act_citations, revision_count, embedding)
-              VALUES (?, ?, 'ltm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, vector32(?))`,
+              VALUES (?, ?, 'ltm', ?, ?, ?, 1.0, ?, ?, 0, 0, 0, ${vector.sql})`,
         args: [
           id,
           repo,
@@ -50,7 +53,7 @@ export async function writeLtm(deps: WriteLtmDeps): Promise<{
           JSON.stringify(deps.input.sources),
           now,
           now,
-          json,
+          ...vector.args,
         ],
       },
       {
