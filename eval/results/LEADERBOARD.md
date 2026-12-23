@@ -201,14 +201,27 @@ Correct answers: `none` 17/36, 11/36, 16/36. `code` 14/36, 12/36, 22/36. `auto` 
 
 Does the Claude result hold for this model? The token saving of `code` against `none` holds: -35%, and the interval stays below zero. Turns fall from 5.4 to 3.7. Correct answers do not fall. The time saving does not hold: `code` and `auto` took longer than `none`. Saved answers do not beat `code` on tokens. In pass 3, `auto` used more tokens than `code`.
 
+Hook time and first token, measured later on this machine, build of `c36d737`. Not a protocol run. The prompt is `flask-1-A`. The hook wrote 7,527 characters. Each hook call used a new session, so the hook did the work again.
+
+| what | times | median |
+|---|---|---|
+| prompt hook alone, first call | 841 ms | |
+| prompt hook alone, next five calls | 649, 669, 656, 644, 648 ms | 656 ms |
+| first model event, short prompt (47 characters), 3 calls | 1,618, 1,427, 1,722 ms | 1,618 ms |
+| first model event, same ask plus the hook text (7,581 characters), 3 calls | 2,557, 2,384, 2,403 ms | 2,403 ms |
+
+The longer prompt moves the first model event by about 0.8 s. The hook adds about 0.7 s. Together that is about 1.5 s. The confirmation run took 21.9 s for `none`, and `code` took 30% more. These two times do not cover that gap. The first-token calls asked for one word, so they are not the time of a full task.
+
 Agents started after this table, from `hillclimb/main` at `214a18a`:
 
 | track | agent |
 |---|---|
-| memory-adds | `bc-c91c309d-02ac-5aa8-bd3e-bb1d13e5a4ff` |
-| facts-not-in-code | `bc-30be1690-63f8-5b1b-8568-48e146be95f6` |
-| selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e` |
-| competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78` |
+| memory-adds | `bc-c91c309d-02ac-5aa8-bd3e-bb1d13e5a4ff` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-d273492c-15c3-5db2-82a9-cdc8b717e98e` dead the same way after 2026-12-22 21:51 UTC: setup finished, status still RUNNING, transcript export `{"messages":[]}`, no branch `hillclimb/memory-adds`. No stop tool was available. Second replacement `bc-e3439e44-c7d3-57ae-88ee-e641aaaa6dae`, started from `969e1a2`. |
+| facts-not-in-code | `bc-30be1690-63f8-5b1b-8568-48e146be95f6` dead: no message, no branch, and no result row for more than 10 minutes after 2026-12-22 21:32 UTC. Replacement `bc-a04cd89f-ab09-5747-a027-6b8455b5d498` dead the same way after 2026-12-22 21:51 UTC: setup finished, status still RUNNING, transcript export `{"messages":[]}`, no branch `hillclimb/facts-not-in-code`. No stop tool was available. Second replacement `bc-80d8a343-0152-59ab-a534-2fc4d4090823`, started from `969e1a2`. |
+| selection | `bc-8014a302-2daf-5c05-a47b-e6bbd1518b2e`. First row: evidence functions shown as code 57/148 (38.5%). Tokens not measured. Last push `28f6c04` at 2026-12-22 21:36 UTC. |
+| competitors | `bc-fca234aa-e915-5d19-9899-2c77031bac78`. First row: `flask-1-A` `kg` 172556 tokens, 12 turns, 2 memory calls. Full ranking not finished. Last push `44e1b08` at 2026-12-22 21:45 UTC. |
+
+The transcript export is empty for selection and competitors too, and those two did push. An empty export alone does not show that an agent is dead. The two replacement tracks had no branch and no result row. No limit text was returned. More tracks wait until memory-adds and facts-not-in-code each have a first result row.
 
 ## Upper limit of the code selection (Claude Code runner, 2026-12-23)
 
@@ -398,7 +411,7 @@ Rebase before the next edit. The tracks that started from `214a18a` work on old 
 - `facts-not-in-code`: this is built. The prompt hook saves what the user types and the answers to questions of the agent (type `user_said`), and a later prompt gets them back in places of their own. Do not build a second one. In `claude -p` and `grok -p` it saves only with `BACKANT_MEMORY_SAID=all`; the arms of `eval/run.mjs` set this. Useful work: run `eval/tasks/facts.jsonl` with `none`, `product` and `log` on the grok runner.
 - `selection`: the weights and the limits were chosen with labelled rows for real prompts (see "Recall on real prompts"). A candidate must not find fewer of the necessary rows there. The code gate asks the embedding model.
 - `memory-adds`: the saved answers of the agent (`auto`) add nothing that we can prove, with two models now.
-- Open question of `grok-confirm`: why do `code` and `auto` take 30 to 39% more time with grok, when they take 20% less with Claude Code? Measure the time of the hook alone on that machine (no GPU: the embedding call can take its full second) and the time of the first token with a longer prompt.
+- Open question of `grok-confirm`: why do `code` and `auto` take 30 to 39% more time with grok, when they take 20% less with Claude Code? On this machine the prompt hook takes about 0.7 s and the longer prompt moves the first model event by about 0.8 s. That is about 1.5 s. It does not cover the extra time of the confirmation run. The rest is still open.
 - `eval/tasks/public-test.jsonl` and `eval/tasks/facts-test.jsonl` are used. A new confirmation needs new repos.
 
 ## Open ideas
