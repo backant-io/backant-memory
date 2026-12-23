@@ -2,7 +2,7 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
-## 0.5.0 (2026-12-22)
+## 0.5.0 (2026-12-23)
 
 Upgrade notes:
 
