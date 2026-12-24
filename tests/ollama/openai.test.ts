@@ -40,6 +40,15 @@ describe("OpenAIEmbedClient", () => {
     expect(Array.from(await client.embed({ model: "m", input: "c" }))).toEqual([0, 0.5]);
   });
 
+  it("takes an address with slashes at its end, and needs no time for an address of many slashes (no regular expression that can run for long)", async () => {
+    const { base, seen } = await standIn(vectors);
+    await new OpenAIEmbedClient({ baseUrl: `${base}///` }).embed({ model: "m", input: "a" });
+    expect(seen[0]!.url).toBe("/v1/embeddings");
+    const start = performance.now();
+    new OpenAIEmbedClient({ baseUrl: `http://x${"/".repeat(100_000)}y` });
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it("cuts long text, because the server refuses more than 4,095 tokens", async () => {
     const { base, seen } = await standIn(vectors);
     await new OpenAIEmbedClient({ baseUrl: base }).embed({ model: "m", input: "x".repeat(50_000) });

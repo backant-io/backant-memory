@@ -17,7 +17,9 @@ export class OpenAIEmbedClient implements EmbedClient {
   private readonly timeoutMs: number;
 
   constructor(o: { baseUrl: string; key?: string; timeoutMs?: number }) {
-    this.baseUrl = o.baseUrl.replace(/\/+$/, "");
+    let url = o.baseUrl;
+    while (url.endsWith("/")) url = url.slice(0, -1);
+    this.baseUrl = url;
     this.key = o.key;
     this.timeoutMs = o.timeoutMs ?? 30_000;
   }
