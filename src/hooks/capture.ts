@@ -7,12 +7,12 @@ import { buildMemoryContext } from "../memory/context.js";
 import { redact } from "../memory/redact.js";
 import { writeStm } from "../tools/memory/write-stm.js";
 import { Embedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
 import { takeStashedPrompt } from "./prompt-recall.js";
 import { isAgentOrder, neutralize } from "../memory/neutralize.js";
 import { anchors, type Citation } from "../memory/staleness.js";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
+import { embedClient } from "../ollama/openai.js";
 
 export { SAFE_PATH };
 
@@ -138,7 +138,7 @@ async function work(input: StopInput): Promise<void> {
   if (!row) return;
   row.sources.push(...anchors(cwd, citations(row.content), row.sources));
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
-  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
+  const embedder = new Embedder({ client: embedClient(paths), model: paths.embeddingModel });
   await writeStm({ db: ctx.db, embedder, input: { type: "observation", content: row.content, sources: row.sources } });
   await ctx.db.close();
 }

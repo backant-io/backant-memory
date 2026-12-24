@@ -170,6 +170,27 @@ backant-memory print-config --client claude # stdio only
 
 Currently the HTTP endpoint serves one global store, because an HTTP session carries no working directory to resolve a repo from. Repo scoping over HTTP through MCP roots is what we are working on next, and until it lands repo isolation is on the stdio path.
 
+### Your own agent harness
+
+If your agent runs outside Claude Code, for example an agent you built on pi or another SDK, you probably want the same memory with the same hooks. Run `backant-memory hook <event>` at the moments where Claude Code runs its hooks and give it one JSON object on standard input. It prints the text that Claude Code would put into the context, and you add that text to the context of your model. It always exits 0 and prints only what there is to add.
+
+| Event | When you call it | What happens |
+|---|---|---|
+| `session-start` | a session or a work block starts | prints the brief of a plan in flight and the most important rows |
+| `prompt` | a new message for your agent arrives | prints the matching rows, and with `"from_owner": true` it saves the owner's words the way it saves what you type in Claude Code |
+| `agent` | your agent starts a sub agent | prints the rows for the brief of the sub agent and saves nothing |
+| `session-end` | the session ends | saves the `summary` that you give it |
+| `compact` | your agent compacts its context | saves the `summary` and lets the rows show again |
+
+```bash
+echo '{"session_id":"block-12","origin":"https://employee.local/jonas","prompt":"Please send me the weekly report every Friday.","from_owner":true}' \
+  | backant-memory hook prompt
+```
+
+`origin` names the store when your agent works in a folder that is not a git repository. The tools run inside your program as well: `buildMemoryServer` from the package gives you each tool with its schema through `listTools()`, and `callTool(name, input)` runs it.
+
+When your agent runs on a machine with no Ollama, set `BACKANT_MEMORY_EMBED_URL` to an embedding server in the OpenAI format and `BACKANT_MEMORY_EMBED_KEY` to its key. With neither Ollama nor a server the memory finds the rows by their words.
+
 ## Configuration
 
 Everything is optional and read from the environment.
@@ -180,6 +201,8 @@ Everything is optional and read from the environment.
 | `BACKANT_MEMORY_PORT` | `41414` | daemon port |
 | `BACKANT_MEMORY_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama; falls back to `KAIROS_OLLAMA_URL` |
 | `BACKANT_MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | falls back to `KAIROS_EMBEDDING_MODEL` |
+| `BACKANT_MEMORY_EMBED_URL` | unset | an embedding server in the OpenAI format, such as `https://models.example.com/v1`, in place of Ollama; it gets up to 20 texts in one request, each cut to 10,000 characters |
+| `BACKANT_MEMORY_EMBED_KEY` | unset | the key of that server, sent only as `Authorization: Bearer` |
 | `BACKANT_MEMORY_TOOLS` | `core` for stdio, `full` for http | tool profile |
 | `BACKANT_MEMORY_CODE` | `on` | `off` leaves the current code out of the prompt and keeps the recall; in a repository with a few hundred MB of source the hook pauses the code for a day by itself after two slow searches |
 | `BACKANT_MEMORY_SAID` | `on` | saves what you type in a session; `off` stops it and what is stored already still comes back; `all` also saves the prompts of `claude -p` and of apps built on the Agent SDK, for an app where a person types |

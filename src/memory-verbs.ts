@@ -7,7 +7,6 @@ import { forgottenKey } from "./memory/statements.js";
 import { deriveIdentity, readOrigin, SHARED_LOCAL_KEY } from "./memory/repo-identity.js";
 import { copyRows, giveRows, newId, oldId, oldLocalRows, type OldRow } from "./memory/local-rows.js";
 import { Embedder } from "./ollama/embeddings.js";
-import { OllamaClient } from "./ollama/client.js";
 import { recall, type RecallHit } from "./tools/memory/recall.js";
 import { reinforce } from "./tools/memory/reinforce.js";
 import { writeStm } from "./tools/memory/write-stm.js";
@@ -23,6 +22,7 @@ import {
   type EpisodeOutcome,
 } from "./memory/episodic-types.js";
 import type { MemoryType, MemoryTier } from "./memory/types.js";
+import { embedClient } from "./ollama/openai.js";
 
 
 export interface CliStore {
@@ -60,7 +60,7 @@ export async function openCliStore(cwd: string = process.cwd()): Promise<CliStor
   const paths = resolvePaths();
   const embedder = embedderThatSaysWhereItFailed(
     new Embedder({
-      client: new OllamaClient({ baseUrl: paths.ollamaUrl }),
+      client: embedClient(paths),
       model: paths.embeddingModel,
     }),
     paths.ollamaUrl,

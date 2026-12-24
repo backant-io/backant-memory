@@ -2,6 +2,14 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
+## 0.6.0 (2026-12-24)
+
+Changes:
+
+- `backant-memory hook <event>` gives any other agent harness the hooks of Claude Code: `session-start`, `prompt`, `agent`, `session-end` and `compact`, each with one JSON object on standard input. Each event runs the same functions as the Claude Code hook of that moment. The words of a prompt are saved only with `from_owner: true`. `origin` names the store of a folder that is not a git repository. The session start of a harness shows no "Last session" part, and a session summary is the text that the harness gives.
+- Embeddings can come from a server in the OpenAI format: `BACKANT_MEMORY_EMBED_URL` and `BACKANT_MEMORY_EMBED_KEY`. Each text is cut to 10,000 characters, and a batch sends 20 texts in one request. An error names only the status of the server. An empty `BACKANT_MEMORY_OLLAMA_URL` with no server makes the memory find by words at once.
+- The package exports `buildMemoryServer`. Its `listTools()` gives each tool of the profile with its schema, so that a host can give the tools to its model in process.
+
 ## 0.5.0 (2026-12-23)
 
 Upgrade notes:

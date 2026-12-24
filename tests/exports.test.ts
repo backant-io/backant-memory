@@ -30,6 +30,7 @@ describe("package export surface", () => {
       "loadMigrations", "runMigrations", "SchemaSkewError", "MigrationFailedError",
       "SCHEMA_VERSION_KEY", "MIGRATIONS_DIR", "resolvePaths",
       "readLatestHandoffBrief", "buildHandoffSection",
+      "buildMemoryServer",
     ]) {
       expect(engine, `"." must export ${name}`).toHaveProperty(name);
     }

@@ -9,6 +9,8 @@ export interface ResolvedPaths {
   tokenPath: string;     // <home>/memory/.backant-memory-token
   ollamaUrl: string;     // BACKANT_MEMORY_OLLAMA_URL ?? KAIROS_OLLAMA_URL ?? http://127.0.0.1:11434
   embeddingModel: string;// BACKANT_MEMORY_EMBEDDING_MODEL ?? KAIROS_EMBEDDING_MODEL ?? qwen3-embedding:0.6b
+  embedUrl?: string;     // BACKANT_MEMORY_EMBED_URL: a server in the OpenAI format, in place of Ollama
+  embedKey?: string;     // BACKANT_MEMORY_EMBED_KEY: its key, sent only as Authorization: Bearer
 }
 
 /**
@@ -44,5 +46,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): ResolvedPath
     tokenPath: join(dbDir, ".backant-memory-token"),
     ollamaUrl: env.BACKANT_MEMORY_OLLAMA_URL ?? env.KAIROS_OLLAMA_URL ?? "http://127.0.0.1:11434",
     embeddingModel: env.BACKANT_MEMORY_EMBEDDING_MODEL ?? env.KAIROS_EMBEDDING_MODEL ?? DEFAULT_EMBEDDING_MODEL,
+    embedUrl: env.BACKANT_MEMORY_EMBED_URL || undefined,
+    embedKey: env.BACKANT_MEMORY_EMBED_KEY || undefined,
   };
 }

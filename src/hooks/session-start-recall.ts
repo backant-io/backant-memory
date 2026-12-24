@@ -7,13 +7,13 @@ import { buildMemoryContext } from "../memory/context.js";
 import { recall, type RecallHit } from "../tools/memory/recall.js";
 import { taskStateRead } from "../tools/memory/task-state-read.js";
 import { Embedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
 import { FAIL_FAST, type MemoryDb } from "../memory/libsql-db.js";
 import { readLatestHandoffBrief, buildHandoffSection } from "../memory/handoff-brief.js";
 import { readLatestSessionSummary, buildLastSessionSection, readStdin, takeRefill, type Refill } from "./session-summary.js";
 import { warmUp } from "./prefetch.js";
 import { forgetInjected } from "./prompt-recall.js";
 import { deriveDecisionCues, type TaskStateForCues } from "./decision-cues.js";
+import { embedClient } from "../ollama/openai.js";
 
 /**
  * SessionStart hook for interactive Claude Code: derive the repo, open the
@@ -136,6 +136,7 @@ export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
   briefOnly = false,
+  o: { lastSession?: boolean } = {},
 ): Promise<string> {
   let handoffSection = "";
   try {
@@ -164,7 +165,7 @@ export async function buildDigestForCwd(
   // The deterministic per-session summary written by the PreCompact/SessionEnd
   // hook: the "what was I doing" bridge for repos with no kairos epic.
   let lastSessionSection = "";
-  try {
+  if (o.lastSession !== false) try {
     lastSessionSection = buildLastSessionSection(await readLatestSessionSummary(server.db));
   } catch {
     /* none yet */
@@ -225,7 +226,7 @@ if (isHookEntry("session-start-recall")) {
         kairosHome: paths.home,
         busy: FAIL_FAST,
       });
-      const client = new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 });
+      const client = embedClient(paths, 1_000);
       const embedder = new Embedder({ client, model: paths.embeddingModel });
       const digest = await buildDigestForCwd(cwd, { db: ctx.db, embedder }, briefOnly);
       finish(digest);
