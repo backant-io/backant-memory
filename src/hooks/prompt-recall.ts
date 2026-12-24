@@ -258,12 +258,12 @@ function readStdin(): Promise<string> {
   });
 }
 
-interface Said { cwd: string; sessionId: string; texts: string[]; event: string; line?: Parameters<typeof typedByUser>[0] }
+export interface Said { cwd: string; sessionId: string; texts: string[]; event: string; origin?: string; line?: Parameters<typeof typedByUser>[0] }
 
-async function saveSaid({ cwd, sessionId, texts, event, line }: Said): Promise<void> {
+export async function saveSaid({ cwd, sessionId, texts, event, origin, line }: Said): Promise<void> {
   if (line && !(await typedByUser(line))) return;
   const paths = resolvePaths();
-  const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
+  const ctx = await buildMemoryContext({ workspaceCwd: cwd, ...(origin && { originUrl: origin }), embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   // A model that does not answer must not cost the row: it is saved with no vector and gets one later.
   const embedder = new Embedder({ client: embedClient(paths, 5_000), model: paths.embeddingModel });
   const rows = [];
@@ -273,9 +273,107 @@ async function saveSaid({ cwd, sessionId, texts, event, line }: Said): Promise<v
   await ctx.db.close();
 }
 
+/** The words are saved by a detached worker, so that the prompt does not wait for the model. */
+export function saveSaidDetached(said: Said, argv: string[] = [process.argv[1]!, "--worker"]): void {
+  spawn(process.execPath, argv, { detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, BACKANT_SAID_INPUT: JSON.stringify(said) } }).unref();
+}
+
 /** Wait for the write: a pipe holds 64 KB, and the exit after it would cut a long prompt. */
 function emit(output: object): Promise<void> {
   return new Promise((resolve) => process.stdout.write(JSON.stringify(output), () => resolve()));
+}
+
+export interface PromptOptions {
+  /** The folder whose memory it is, and the folder where the agent works now (for the code). */
+  project: string;
+  cwd: string;
+  sessionId: string;
+  prompt: string;
+  /** The words may be saved as what the user said. */
+  saves: boolean;
+  /** A sub agent's brief: no words are saved, and the rows of the main session are new to it. */
+  agent: boolean;
+  /** Claude Code's transcript: the words are saved only when a person typed them. */
+  transcript?: string;
+  /** Names the store of a folder that is not a git repository (an agent harness). */
+  origin?: string;
+}
+
+export interface PromptOutput {
+  emit(context: string): Promise<void>;
+  /** The words to save, as soon as they are known: a deadline must not lose them. */
+  onSaid?(said: Said): void;
+  /** What to send when the deadline comes first. */
+  late?(send: () => Promise<void>): void;
+}
+
+/** The recall of one prompt (UserPromptSubmit, or the brief of a sub agent): the hits and the code, given to out.emit. */
+export async function promptContext(o: PromptOptions, out: PromptOutput): Promise<Said | null> {
+  const { project, cwd, sessionId, prompt } = o;
+  const cue = cueFromPrompt(prompt);
+  const paths = resolvePaths();
+  const now = new Date();
+  const text = o.agent || !o.saves ? null : lastingStatement(prompt);
+  const said: Said | null = text ? { cwd: project, sessionId, texts: [text], event: "UserPromptSubmit", ...(o.origin && { origin: o.origin }), ...(o.transcript && { line: { transcript: o.transcript, from: nearEnd(o.transcript), start: startOf(prompt) } }) } : null;
+  if (said) out.onSaid?.(said);
+  // A subagent starts with an empty context: what the main session saw is new to it.
+  const seen = o.agent ? new Set<string>() : readInjected(paths.dbDir, sessionId);
+
+  // Both searches run at the same time: on a cold disk git alone can need more than a second.
+  let places = NO_PLACES;
+  const repoSearch = pauseIfSlow(paths.dbDir, cwd);
+  const model = pauseIfSlow(paths.dbDir, paths.ollamaUrl, MODEL_PAUSE_MS);
+  // The time is sufficient for a warm model. After that there is still time for the search with the words.
+  const asked = new Embedder({ client: embedClient(paths, 1_000), model: paths.embeddingModel });
+  const embedder = { embed: (text: string) => (model.skip ? Promise.reject(new Error("the model was too slow two times")) : asked.embed(text)) } as Embedder;
+  const located = isOff(process.env.BACKANT_MEMORY_CODE) || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then(async (p) => {
+    places = p;
+    repoSearch.record(!!p.slow);
+    if (model.skip || paths.embeddingModel !== DEFAULT_EMBEDDING_MODEL) return;
+    try {
+      places = await compare(cwd, cue, p, (text) => embedder.embed(text));
+      if (places.near !== undefined) model.record(false); // else the model was not asked
+    } catch (err) { model.record((err as Error).name === "TimeoutError"); /* the words decide, as without a model */ }
+  });
+  const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
+    const fresh = checkStale(project, hits.filter((h) => !seen.has(h.id)));
+    // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.
+    const [learned, answers] = [fresh.filter((h) => !h.sources?.includes("capture:stop")), fresh];
+    const rows = formatPromptRecall(repo, learned, now);
+    const code = prefetch(cwd, cue, places, hits, seen, MAX_CONTEXT_CHARS - rows.length - 2);
+    const shown = code.text ? learned : answers;
+    const context = code.text ? [rows, code.text].filter(Boolean).join("\n\n") : formatPromptRecall(repo, answers, now);
+    if (!context) return;
+    await out.emit(context);
+    if (!o.agent) rememberInjected(paths.dbDir, sessionId, [...shown, ...code.ids.map((id) => ({ id }))]);
+  };
+  out.late?.(() => send(project, []));
+
+  let hits: RecallHit[] | null = null;
+  let repo = project;
+  // Warm path: daemon /recall (bearer required — it exposes memory content). It knows a store only by its folder.
+  if (!o.origin) try {
+    const token = readFileSync(paths.tokenPath, "utf8").trim();
+    // Not "/recall": a service of 0.4.1 that still runs answers there with one list for all types.
+    const path = `/recall-prompt?cwd=${encodeURIComponent(project)}&cue=${encodeURIComponent(cue)}&k=${K}&caller=prompt`;
+    const j = await daemonGet<{ repo?: string; hits?: RecallHit[] }>(paths.port, path, token, WARM_BUDGET_MS);
+    hits = j.hits ?? [];
+    repo = j.repo ?? repo;
+  } catch { /* daemon down or slow → cold path */ }
+
+  if (hits === null) {
+    try {
+      const ctx = await buildMemoryContext({ workspaceCwd: project, ...(o.origin && { originUrl: o.origin }), embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
+      hits = await recallForPrompt({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
+      repo = ctx.db.repo || project;
+    } catch { /* no recall: the code can still help */ }
+  }
+  const found = hits ?? [];
+  out.late?.(() => send(repo, found));
+  await located;
+  out.late?.(async () => {});
+  await send(repo, found);
+  return said;
 }
 
 if (isHookEntry("prompt-recall")) {
@@ -287,7 +385,7 @@ if (isHookEntry("prompt-recall")) {
     }
     let said: Said | null = null;
     // After the recall: the search must not find the words of this prompt.
-    const save = () => { if (said) spawn(process.execPath, [process.argv[1]!, "--worker"], { detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, BACKANT_SAID_INPUT: JSON.stringify(said) } }).unref(); };
+    const save = () => { if (said) saveSaidDetached(said); };
     // Recall can be slow (cold model). The code that is found already must not be lost with it.
     let late: () => Promise<void> = async () => {};
     const deadline = setTimeout(() => void late().finally(() => { save(); process.exit(0); }), HARD_DEADLINE_MS);
@@ -314,68 +412,15 @@ if (isHookEntry("prompt-recall")) {
       if (!isAgent && cue && !isTrivial(cue) && !isAutomatic(cue)) stashPrompt(paths.dbDir, sessionId, cue);
       if (!shouldRecallPrompt(prompt)) process.exit(0);
       // The memory belongs to the project. The code is of the folder where the agent works now.
-      const cwd = input.cwd ?? project;
-      const now = new Date();
-      const text = isAgent || !saves ? null : lastingStatement(prompt);
       const transcript = isHeadless() ? undefined : input.transcript_path; // the Agent SDK can work without one
-      if (text) said = { cwd: project, sessionId, texts: [text], event: "UserPromptSubmit", ...(transcript && { line: { transcript, from: nearEnd(transcript), start: startOf(prompt) } }) };
-      // A subagent starts with an empty context: what the main session saw is new to it.
-      const seen = call ? new Set<string>() : readInjected(paths.dbDir, sessionId);
-
-      // Both searches run at the same time: on a cold disk git alone can need more than a second.
-      let places = NO_PLACES;
-      const repoSearch = pauseIfSlow(paths.dbDir, cwd);
-      const model = pauseIfSlow(paths.dbDir, paths.ollamaUrl, MODEL_PAUSE_MS);
-      // The time is sufficient for a warm model. After that there is still time for the search with the words.
-      const asked = new Embedder({ client: embedClient(paths, 1_000), model: paths.embeddingModel });
-      const embedder = { embed: (text: string) => (model.skip ? Promise.reject(new Error("the model was too slow two times")) : asked.embed(text)) } as Embedder;
-      const located = isOff(process.env.BACKANT_MEMORY_CODE) || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then(async (p) => {
-        places = p;
-        repoSearch.record(!!p.slow);
-        if (model.skip || paths.embeddingModel !== DEFAULT_EMBEDDING_MODEL) return;
-        try {
-          places = await compare(cwd, cue, p, (text) => embedder.embed(text));
-          if (places.near !== undefined) model.record(false); // else the model was not asked
-        } catch (err) { model.record((err as Error).name === "TimeoutError"); /* the words decide, as without a model */ }
-      });
-      const send = async (repo: string, hits: RecallHit[]): Promise<void> => {
-        const fresh = checkStale(project, hits.filter((h) => !seen.has(h.id)));
-        // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.
-        const [learned, answers] = [fresh.filter((h) => !h.sources?.includes("capture:stop")), fresh];
-        const rows = formatPromptRecall(repo, learned, now);
-        const code = prefetch(cwd, cue, places, hits, seen, MAX_CONTEXT_CHARS - rows.length - 2);
-        const shown = code.text ? learned : answers;
-        const context = code.text ? [rows, code.text].filter(Boolean).join("\n\n") : formatPromptRecall(repo, answers, now);
-        if (!context) return;
-        await emit(call ? agentOutput(call, context) : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } });
-        if (!call) rememberInjected(paths.dbDir, sessionId, [...shown, ...code.ids.map((id) => ({ id }))]);
-      };
-      late = () => send(project, []);
-
-      let hits: RecallHit[] | null = null;
-      let repo = project;
-      // Warm path: daemon /recall (bearer required — it exposes memory content).
-      try {
-        const token = readFileSync(paths.tokenPath, "utf8").trim();
-        // Not "/recall": a service of 0.4.1 that still runs answers there with one list for all types.
-        const path = `/recall-prompt?cwd=${encodeURIComponent(project)}&cue=${encodeURIComponent(cue)}&k=${K}&caller=prompt`;
-        const j = await daemonGet<{ repo?: string; hits?: RecallHit[] }>(paths.port, path, token, WARM_BUDGET_MS);
-        hits = j.hits ?? [];
-        repo = j.repo ?? repo;
-      } catch { /* daemon down or slow → cold path */ }
-
-      if (hits === null) {
-        try {
-          const ctx = await buildMemoryContext({ workspaceCwd: project, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
-          hits = await recallForPrompt({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
-          repo = ctx.db.repo || project;
-        } catch { /* no recall: the code can still help */ }
-      }
-      const found = hits ?? [];
-      late = () => send(repo, found);
-      await located;
-      late = async () => {};
-      await send(repo, found);
+      await promptContext(
+        { project, cwd: input.cwd ?? project, sessionId, prompt, saves, agent: isAgent, ...(transcript && { transcript }) },
+        {
+          emit: (context) => emit(call ? agentOutput(call, context) : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } }),
+          onSaid: (s) => { said = s; },
+          late: (send) => { late = send; },
+        },
+      );
     } catch {
       /* never block a prompt */
     }

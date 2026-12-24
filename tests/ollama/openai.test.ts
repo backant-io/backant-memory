@@ -21,7 +21,7 @@ async function standIn(answer: (seen: Seen) => { status: number; body: string })
       const a = answer(s);
       res.writeHead(a.status, { "content-type": "application/json" }).end(a.body);
     });
-  }).listen(0);
+  }).listen(0, "127.0.0.1");
   await new Promise((r) => server!.once("listening", r));
   return { base: `http://127.0.0.1:${(server!.address() as AddressInfo).port}/v1`, seen };
 }

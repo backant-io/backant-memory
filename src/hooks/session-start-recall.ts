@@ -136,6 +136,7 @@ export async function buildDigestForCwd(
   cwd: string,
   server: { db: MemoryDb; embedder: Embedder },
   briefOnly = false,
+  o: { lastSession?: boolean } = {},
 ): Promise<string> {
   let handoffSection = "";
   try {
@@ -164,7 +165,7 @@ export async function buildDigestForCwd(
   // The deterministic per-session summary written by the PreCompact/SessionEnd
   // hook: the "what was I doing" bridge for repos with no kairos epic.
   let lastSessionSection = "";
-  try {
+  if (o.lastSession !== false) try {
     lastSessionSection = buildLastSessionSection(await readLatestSessionSummary(server.db));
   } catch {
     /* none yet */

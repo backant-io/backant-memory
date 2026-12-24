@@ -288,6 +288,29 @@ program.command("forget")
     console.log(JSON.stringify(await runForgetAll(store, { id, match: opts.match, yes: opts.yes })));
   });
 
+program.command("hook <event>")
+  .description("the Claude Code hooks for any other agent harness: one JSON object on standard input (session_id, cwd, origin, prompt, from_owner, summary, started_at), the context text on standard output")
+  .action(async (event: string) => {
+    const { HARNESS_EVENTS, runHarnessHook } = await import("./hooks/harness.js");
+    if (!(HARNESS_EVENTS as readonly string[]).includes(event)) {
+      process.stderr.write(`usage: backant-memory hook <event>, the event one of ${HARNESS_EVENTS.join(", ")}, with one JSON object on standard input\n`);
+      process.exit(2);
+    }
+    // A hook never holds its harness up and never fails it: on any error it prints nothing.
+    setTimeout(() => process.exit(0), 20_000).unref();
+    let out = "";
+    try {
+      const raw = await new Promise<string>((resolve) => {
+        let d = "";
+        process.stdin.setEncoding("utf8");
+        process.stdin.on("data", (c) => (d += c)).on("end", () => resolve(d)).on("error", () => resolve(d));
+      });
+      out = await runHarnessHook(event as (typeof HARNESS_EVENTS)[number], JSON.parse(raw || "{}"));
+    } catch { /* nothing */ }
+    if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+    process.exit(0);
+  });
+
 program.parseAsync().catch((err) => {
   console.error(String(err?.message ?? err));
   process.exit(1);
