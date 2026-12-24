@@ -216,6 +216,9 @@ export function takeRefill(dir: string, sessionId: string): Refill {
   } catch { return { facts: "", warning: "" }; }
 }
 
+/** A summary comes back into the next session: it is stored redacted, neutralized and cut. */
+export const MAX_SUMMARY_CHARS = 8_000;
+
 /** Deterministic per-session id so PreCompact and SessionEnd upsert the same row. */
 export function sessionSummaryId(startedAtIso: string, sessionId: string): string {
   const h = createHash("sha256").update(sessionId).digest("hex").slice(0, 8);
@@ -235,15 +238,18 @@ export async function upsertSessionSummary(deps: {
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const repo = deps.repo ?? deps.db.repo;
   const id = sessionSummaryId(deps.startedAt ?? now, deps.sessionId);
+  // An order to the agent in a summary would come back into the next session as its own text.
+  if (isAgentOrder(deps.content)) return { id, updated: false };
+  const content = cut(redact(deps.content).split("\n").map(neutralize).join("\n"), MAX_SUMMARY_CHARS);
   // The next session reads this row by its date. It must be there also when Ollama is down.
-  const vector = await vectorForSave(deps.db, deps.embedder, deps.content);
+  const vector = await vectorForSave(deps.db, deps.embedder, content);
   const sources = JSON.stringify([`session:${deps.sessionId}`, `hook:${deps.event}`]);
-  const existing = await deps.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ?", [id]);
+  const existing = await deps.db.get<{ id: string }>("SELECT id FROM memory WHERE id = ? AND repo = ?", [id, repo]);
   if (existing) {
     await deps.db.batch([
-      { sql: `UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = ${vector.sql} WHERE id = ?`, args: [deps.content, sources, now, ...vector.args, id] },
+      { sql: `UPDATE memory SET content = ?, sources = ?, last_reinforced = ?, embedding = ${vector.sql} WHERE id = ? AND repo = ?`, args: [content, sources, now, ...vector.args, id, repo] },
       { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [id] },
-      { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },
+      { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, content] },
     ]);
     return { id, updated: true };
   }
@@ -253,9 +259,9 @@ export async function upsertSessionSummary(deps: {
               (id, repo, tier, type, content, sources, weight, created, last_reinforced,
                dream_citations, act_citations, revision_count, embedding)
             VALUES (?, ?, 'stm', 'session_summary', ?, ?, 1.0, ?, ?, 0, 0, 0, ${vector.sql})`,
-      args: [id, repo, deps.content, sources, now, now, ...vector.args],
+      args: [id, repo, content, sources, now, now, ...vector.args],
     },
-    { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, deps.content] },
+    { sql: "INSERT INTO memory_fts(rowid, content) VALUES ((SELECT rowid FROM memory WHERE id = ?), ?)", args: [id, content] },
     {
       sql: `INSERT INTO memory_ops_log (cycle_id, op, args, result_summary, timestamp) VALUES ('untracked', 'session_summary', ?, ?, ?)`,
       args: [JSON.stringify({ session_id: deps.sessionId, event: deps.event }), JSON.stringify({ id }), now],

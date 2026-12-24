@@ -1,6 +1,7 @@
 import { resolvePaths } from "../paths.js";
 import { buildMemoryContext } from "../memory/context.js";
 import { FAIL_FAST } from "../memory/libsql-db.js";
+import { deriveIdentity } from "../memory/repo-identity.js";
 import { Embedder } from "../ollama/embeddings.js";
 import { embedClient } from "../ollama/openai.js";
 import { isOff } from "./is-entry.js";
@@ -39,9 +40,10 @@ async function openStore(input: HarnessInput, cwd: string, busy?: typeof FAIL_FA
 
 /** The text that Claude Code's hook would put into the context, or "" for none. */
 export async function runHarnessHook(event: HarnessEvent, input: HarnessInput): Promise<string> {
-  const sessionId = input.session_id;
-  if (!sessionId) return "";
+  if (!input.session_id) return "";
   const cwd = input.cwd ?? process.cwd();
+  // The session belongs to one store: two stores with the same session id keep their own summary and their own shown rows.
+  const sessionId = `${deriveIdentity(input.origin ?? null, cwd).repoKey}:${input.session_id}`;
   if (event === "prompt" || event === "agent") {
     const prompt = input.prompt ?? "";
     if (!shouldRecallPrompt(prompt)) return "";
