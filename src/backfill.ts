@@ -6,9 +6,9 @@ import { isAutomatic } from "./hooks/prompt-recall.js";
 import { isTyped, promptOf, type TranscriptLine } from "./hooks/typed.js";
 import { buildMemoryContext, type MemoryContext } from "./memory/context.js";
 import { answersOf, lastingStatement, saveStatement } from "./memory/statements.js";
-import { OllamaClient } from "./ollama/client.js";
 import { Embedder } from "./ollama/embeddings.js";
 import { claudePaths, resolvePaths } from "./paths.js";
+import { embedClient } from "./ollama/openai.js";
 
 interface Told { cwd: string; at: string; text: string; event: string }
 
@@ -67,7 +67,7 @@ export async function backfill(opts: { days: number; write: boolean; projects?: 
   told.sort((a, b) => a.at.localeCompare(b.at));
 
   const paths = resolvePaths();
-  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl }), model: paths.embeddingModel });
+  const embedder = new Embedder({ client: embedClient(paths), model: paths.embeddingModel });
   // Without a model each row would have no vector.
   if (opts.write && told.length) await embedder.embed("test").catch((e: Error) => {
     throw new Error(`nothing was saved: the embedding model does not answer at ${paths.ollamaUrl} (${e.message}). Start Ollama, or run 'backant-memory install', then try again`);

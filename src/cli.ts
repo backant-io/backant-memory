@@ -38,6 +38,8 @@ program.command("serve")
       const server = await buildMemoryServer({
         workspaceCwd: process.cwd(),
         ollamaUrl: paths.ollamaUrl,
+        embedUrl: paths.embedUrl,
+        embedKey: paths.embedKey,
         embeddingModel: paths.embeddingModel,
         toolProfile,
         memoryDbPath: dbOverride || join(paths.dbDir, ".index.db"),
@@ -58,6 +60,8 @@ program.command("serve")
         ? await buildMemoryServer({
             workspaceCwd: process.cwd(),
             ollamaUrl: paths.ollamaUrl,
+            embedUrl: paths.embedUrl,
+            embedKey: paths.embedKey,
             embeddingModel: paths.embeddingModel,
             memoryDbPath: dbOverride,
             toolProfile,
@@ -72,6 +76,8 @@ program.command("serve")
             return buildMemoryServer({
               workspaceCwd: process.cwd(),
               ollamaUrl: paths.ollamaUrl,
+              embedUrl: paths.embedUrl,
+              embedKey: paths.embedKey,
               embeddingModel: paths.embeddingModel,
               db: ctx.db,
               repo: ctx.repo,

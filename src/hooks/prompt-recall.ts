@@ -15,7 +15,7 @@ import { neutralize, noTags } from "../memory/neutralize.js";
 import { answersOf, lastingStatement, recallForPrompt, saveStatement } from "../memory/statements.js";
 import { compare, findPlaces, MAX_CONTEXT_CHARS, NO_PLACES, pauseIfSlow, prefetch } from "./prefetch.js";
 import { Embedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
+import { embedClient } from "../ollama/openai.js";
 
 /**
  * UserPromptSubmit hook: ambient recall. Every prompt is a cue — the hits are
@@ -265,7 +265,7 @@ async function saveSaid({ cwd, sessionId, texts, event, line }: Said): Promise<v
   const paths = resolvePaths();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
   // A model that does not answer must not cost the row: it is saved with no vector and gets one later.
-  const embedder = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 5_000 }), model: paths.embeddingModel });
+  const embedder = new Embedder({ client: embedClient(paths, 5_000), model: paths.embeddingModel });
   const rows = [];
   for (const text of texts) rows.push(await saveStatement(ctx.db, embedder, text, undefined, `hook:${event}`));
   // This session has the words in its context, until a compaction.
@@ -327,7 +327,7 @@ if (isHookEntry("prompt-recall")) {
       const repoSearch = pauseIfSlow(paths.dbDir, cwd);
       const model = pauseIfSlow(paths.dbDir, paths.ollamaUrl, MODEL_PAUSE_MS);
       // The time is sufficient for a warm model. After that there is still time for the search with the words.
-      const asked = new Embedder({ client: new OllamaClient({ baseUrl: paths.ollamaUrl, timeoutMs: 1_000 }), model: paths.embeddingModel });
+      const asked = new Embedder({ client: embedClient(paths, 1_000), model: paths.embeddingModel });
       const embedder = { embed: (text: string) => (model.skip ? Promise.reject(new Error("the model was too slow two times")) : asked.embed(text)) } as Embedder;
       const located = isOff(process.env.BACKANT_MEMORY_CODE) || repoSearch.skip ? Promise.resolve() : findPlaces(cwd, cue).then(async (p) => {
         places = p;

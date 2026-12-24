@@ -12,11 +12,11 @@ import { redact } from "../memory/redact.js";
 import type { MemoryDb } from "../memory/libsql-db.js";
 import type { Embedder } from "../ollama/embeddings.js";
 import { Embedder as OllamaEmbedder } from "../ollama/embeddings.js";
-import { OllamaClient } from "../ollama/client.js";
 import { INJECTED_DIR } from "./prompt-recall.js";
 import { isAgentOrder, neutralize, noTags } from "../memory/neutralize.js";
 import { isTyped, promptOf, type TranscriptLine } from "./typed.js";
 import { contextLoad, loopWarning, readTail } from "../context-load.js";
+import { embedClient } from "../ollama/openai.js";
 
 /**
  * PreCompact + SessionEnd hook: close the write side deterministically.
@@ -323,7 +323,7 @@ async function work(input: HookInput): Promise<void> {
   const cwd = projectDir(summary.cwd ?? input.cwd);
   const paths = resolvePaths();
   const ctx = await buildMemoryContext({ workspaceCwd: cwd, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home });
-  const client = new OllamaClient({ baseUrl: paths.ollamaUrl });
+  const client = embedClient(paths);
   const embedder = new OllamaEmbedder({ client, model: paths.embeddingModel });
   const content = renderSessionSummary(summary, ctx.db.repo || cwd);
   await upsertSessionSummary({ db: ctx.db, embedder, sessionId: input.session_id, event: input.hook_event_name ?? "SessionEnd", content, startedAt: summary.startedAt });

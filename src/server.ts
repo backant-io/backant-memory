@@ -11,7 +11,6 @@ import type { MemoryDb } from "./memory/libsql-db.js";
 
 import { openMemoryDb } from "./memory/libsql-db.js";
 import { checkStale } from "./memory/staleness.js";
-import { OllamaClient } from "./ollama/client.js";
 import { Embedder } from "./ollama/embeddings.js";
 
 import {
@@ -41,6 +40,7 @@ import {
   procedureGrounding,
 } from "./tools/index.js";
 import { UNTRACKED_CYCLE_ID } from "./memory/constants.js";
+import { embedClient } from "./ollama/openai.js";
 
 /**
  * Claude Code has these two in each model call, and it loads the other seven when a session needs one.
@@ -85,6 +85,9 @@ interface BuildOptions {
   workspaceCwd: string;
   memoryDbPath?: string;
   ollamaUrl?: string;
+  /** A server in the OpenAI format, in place of Ollama, and its key. */
+  embedUrl?: string;
+  embedKey?: string;
   embeddingModel?: string;
   /** Repo key (owner/repo) this server's memory is scoped to. */
   repo?: string;
@@ -131,7 +134,7 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
   const toolProfile: ToolProfile = opts.toolProfile ?? "full";
 
   const db: MemoryDb = opts.db ?? (await openMemoryDb({ localPath: memoryDbPath, repo: opts.repo ?? "" }));
-  const embedder = opts.embedder ?? new Embedder({ client: new OllamaClient({ baseUrl: ollamaUrl }), model: embeddingModel });
+  const embedder = opts.embedder ?? new Embedder({ client: embedClient({ embedUrl: opts.embedUrl, embedKey: opts.embedKey, ollamaUrl }), model: embeddingModel });
 
   // ---- shared handlers (one implementation per operation; both surfaces dispatch here) ----
   const h = {

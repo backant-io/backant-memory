@@ -1,4 +1,4 @@
-import { OllamaClient } from "./client.js";
+import { BATCH, type EmbedClient } from "./openai.js";
 import { redact } from "../memory/redact.js";
 import { resolvePaths } from "../paths.js";
 
@@ -11,7 +11,7 @@ export function asQuestion(text: string, task = "Given a web search query, retri
 }
 
 export interface EmbedderOptions {
-  client: OllamaClient;
+  client: EmbedClient;
   model: string;
 }
 
@@ -24,7 +24,9 @@ export class Embedder {
 
   async embedBatch(texts: string[]): Promise<Float32Array[]> {
     const out: Float32Array[] = [];
-    for (const t of texts) out.push(await this.embed(t));
+    const many = this.opts.client.embedMany?.bind(this.opts.client);
+    if (many) for (let i = 0; i < texts.length; i += BATCH) out.push(...(await many(this.opts.model, texts.slice(i, i + BATCH).map(redact))));
+    else for (const t of texts) out.push(await this.embed(t));
     return out;
   }
 }
