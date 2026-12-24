@@ -105,4 +105,6 @@ export type {
 } from "./memory/types.js";
 
 export { resolvePaths } from "./paths.js";
+export { buildMemoryServer } from "./server.js";
+export type { MemoryServer, ToolProfile } from "./server.js";
 export type { ResolvedPaths } from "./paths.js";

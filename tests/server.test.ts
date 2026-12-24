@@ -40,6 +40,18 @@ describe("buildMemoryServer tool profiles", () => {
     expect([...CORE_TOOL_NAMES].sort()).toEqual(CORE_9);
   });
 
+  // WHY: a host with no MCP client (an agent harness that runs the tools in process) needs each tool's schema to give it to its model.
+  it("listTools of the core profile gives the 9 core tools with their schemas", async () => {
+    const s = await srv("core");
+    const tools = s.listTools();
+    expect(tools.map((t) => t.name)).toEqual(s.listToolNames());
+    expect(tools.map((t) => t.description)).toEqual(s.listToolDescriptions());
+    for (const t of tools) expect((t.inputSchema as { type?: string }).type).toBe("object");
+    const write = tools.find((t) => t.name === "memory_write")!;
+    expect((write.inputSchema as { required?: string[] }).required).toEqual(["tier", "type", "content", "sources"]);
+    expect(tools.some((t) => "handler" in t)).toBe(false);
+  });
+
   it("full exposes core + every legacy name (all 24 previous tools still callable), and is the default", async () => {
     const s = await srv("full");
     const names = s.listToolNames();

@@ -102,6 +102,8 @@ interface BuildOptions {
 export interface MemoryServer {
   listToolNames(): string[];
   listToolDescriptions(): string[];
+  /** Each tool of the profile with its schema, for a host that runs the tools in process with no MCP client. */
+  listTools(): { name: string; description: string; inputSchema: object }[];
   callTool(name: string, input: unknown): Promise<unknown>;
   db: MemoryDb;
   embedder: Embedder;
@@ -413,6 +415,9 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     listToolDescriptions(): string[] {
       return tools.map((t) => t.description);
+    },
+    listTools() {
+      return tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
     },
     async callTool(name: string, input: unknown): Promise<unknown> {
       const tool = tools.find((t) => t.name === name);
