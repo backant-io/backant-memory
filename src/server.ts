@@ -155,10 +155,13 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     // The user said that an entry is wrong or old. valid_to keeps it for the history; recall shows only rows without it.
     forget: async (input: any) => {
       const now = new Date().toISOString();
-      const row = await db.get<{ id: string }>("SELECT id FROM memory WHERE id = ? AND valid_to IS NULL", [input.id]);
+      const row = await db.get<{ type: string }>("SELECT type FROM memory WHERE id = ? AND valid_to IS NULL", [input.id]);
       if (!row) throw new Error(`entry not found: ${input.id}`);
+      // Their readers do not look at valid_to: a plan ends with task_state, the next summary replaces a summary.
+      if (["task_state", "session_summary", "handoff_brief"].includes(row.type)) throw new Error(`forget does not take a ${row.type}`);
       await db.batch([
-        { sql: "UPDATE memory SET valid_to = ? WHERE id = ?", args: [now, input.id] },
+        { sql: "UPDATE memory SET valid_to = ? WHERE id = ? AND valid_to IS NULL", args: [now, input.id] },
+        { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [input.id] },
         { sql: "INSERT INTO memory_ops_log (cycle_id, op, args, result_summary, timestamp) VALUES (?, 'forget', ?, ?, ?)", args: [UNTRACKED_CYCLE_ID, JSON.stringify({ id: input.id, reason: input.reason }), JSON.stringify({ forgotten: true }), now] },
       ]);
       return { id: input.id, forgotten: true };

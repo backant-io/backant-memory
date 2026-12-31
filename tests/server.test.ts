@@ -137,6 +137,9 @@ describe("consolidated tool dispatch", () => {
     const r = (await s.callTool("memory_recall", { cue: "deploy Fridays", k: 5 })) as any;
     expect(r.hits.map((h: any) => h.id)).not.toContain(stm.id);
     await expect(s.callTool("memory_edit", { action: "forget", id: stm.id, reason: "again" })).rejects.toThrow(/not found/);
+    // A plan is read with no look at valid_to: forget would leave it active.
+    const plan = (await s.callTool("task_state", { action: "write", epic_id: "e1", title: "T", status: "active", plan: [{ step: "a", status: "active" }], open_threads: [], touched: [], blockers: [] })) as any;
+    await expect(s.callTool("memory_edit", { action: "forget", id: plan.id, reason: "old" })).rejects.toThrow(/task_state/);
   });
 
   it("task_state read/write, memory_graph pending/list, procedure sweep dispatch", async () => {
