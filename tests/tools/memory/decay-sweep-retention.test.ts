@@ -33,26 +33,40 @@ describe("decaySweep — words of the user", () => {
   const embedder = { embed: async () => new Float32Array([0.1, 0.2, 0.3, 0.4]) } as unknown as Embedder;
   const day = (d: number) => () => new Date(Date.UTC(2026, 11, d));
 
+  const weight = async (db: any, id: string) => (await db.get("SELECT weight FROM memory WHERE id = ?", [id]))?.weight as number | undefined;
+
   // WHY: the owner's store kept "We have a ton of usage limits left" and 256 tasks of past days at full
   // weight, and the prompt hook showed them in new sessions after the facts had changed.
-  it("decay and go like other short-term rows", async () => {
+  it("decay with the time since the user said them, and go after 7 days", async () => {
     const db = await open();
     const { id } = await saveStatement(db, embedder, "We have a ton of usage limits left.", day(1));
-    for (let i = 0; i < 6; i++) await decaySweep({ db });
-    expect((await db.get<{ weight: number }>("SELECT weight FROM memory WHERE id = ?", [id]))!.weight).toBeCloseTo(0.7 ** 6);
-    await decaySweep({ db });
-    expect(await db.all("SELECT id FROM memory")).toEqual([]);
+    await decaySweep({ db, now: day(4) });
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (3 / 7));
+    await decaySweep({ db, now: day(9) });
+    expect(await weight(db, id)).toBeUndefined();
+  });
+
+  // WHY: an agent can run the sweep as hygiene, many times in a row. Seven calls must not delete what the user said today.
+  it("ten sweeps on one day delete none", async () => {
+    const db = await open();
+    const { id } = await saveStatement(db, embedder, "We deploy on Thursdays only.", day(1));
+    for (let i = 0; i < 10; i++) await decaySweep({ db, now: day(2) });
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (1 / 7));
   });
 
   // WHY: a rule that the user still gives is a rule now. Only a newer time counts: the backfill reads old sessions.
-  it("said again, a row gets its full weight again", async () => {
+  it("said again, a row gets its full weight and its 7 days again", async () => {
     const db = await open();
     const { id } = await saveStatement(db, embedder, "We deploy on Thursdays only.", day(10));
-    for (let i = 0; i < 3; i++) await decaySweep({ db });
+    await decaySweep({ db, now: day(13) });
     await saveStatement(db, embedder, "We deploy on Thursdays only.", day(2), undefined, true);
-    expect((await db.get<{ weight: number }>("SELECT weight FROM memory WHERE id = ?", [id]))!.weight).toBeCloseTo(0.7 ** 3);
-    await saveStatement(db, embedder, "We deploy on Thursdays only.", day(12));
-    expect((await db.get<{ weight: number }>("SELECT weight FROM memory WHERE id = ?", [id]))!.weight).toBe(1);
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (3 / 7));
+    await saveStatement(db, embedder, "We deploy on Thursdays only.", day(14));
+    expect(await weight(db, id)).toBe(1);
+    await decaySweep({ db, now: day(20) });
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (6 / 7));
+    await decaySweep({ db, now: day(22) });
+    expect(await weight(db, id)).toBeUndefined();
   });
 });
 

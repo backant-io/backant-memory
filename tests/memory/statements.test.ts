@@ -227,6 +227,8 @@ describe("recallForPrompt", () => {
     writeFileSync(join(tree, "a.ts"), "");
     expect(goneShare(tree, ["a.ts:3", "https://x.io/b.ts", "hook:UserPromptSubmit", "retained", "v0.5.0", "issue #49"])).toBe(0);
     expect(goneShare(tree, ["a.ts", "at:b.ts:1-2:1:5.0123456789ab"])).toBe(0.5);
+    // WHY: on Windows a check of "\\\\host\\share\\x.ts" connects to that host. A row can come from an answer of a model.
+    expect(goneShare(tree, ["\\\\host\\share\\x.ts", "//host/share/x.ts", "at://host/x.ts"])).toBe(0);
   });
 
   it("asks the model one time for both searches", async () => {

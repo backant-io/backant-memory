@@ -131,12 +131,18 @@ function fileOf(source: unknown, root: string): string | null {
   if (typeof source !== "string" || source.includes("://") || /\s/.test(source)) return null;
   const path = source.replace(/^at:/, "").replace(/(?::\d+(?:-\d+)?)?(?::\d+:[\d.a-f]+)?$/, "");
   if (!/\.[A-Za-z]\w{0,4}$/.test(path)) return null; // "v0.5.0" is not a file
-  return path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(root, path);
+  // "\\server\share\a.ts": on Windows a check of such a path connects to that server. A row can come from an answer of a model.
+  if (UNC.test(path)) return null;
+  const abs = path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(root, path);
+  return UNC.test(abs) ? null : abs;
 }
+const UNC = /^[\\/]{2}/;
+/** A row with more sources is rare. Each check is a call to the disk, and the hook has a deadline. */
+const MAX_FILES = 8;
 
 /** The share of the cited files that are not in the working tree. 0 for a row that cites no file. */
 export function goneShare(root: string, sources: unknown[]): number {
-  const files = sources.map((s) => fileOf(s, root)).filter((f): f is string => f !== null);
+  const files = sources.map((s) => fileOf(s, root)).filter((f): f is string => f !== null).slice(0, MAX_FILES);
   return files.length ? files.filter((f) => !existsSync(f)).length / files.length : 0;
 }
 

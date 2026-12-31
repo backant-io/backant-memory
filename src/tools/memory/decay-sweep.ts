@@ -10,6 +10,11 @@ import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 
 /** An active plan with no change for this time is an old plan: the audit of one real store found 56 of them. */
 const STALE_PLAN_MS = 14 * 86_400_000;
+/**
+ * Days that a word of the user stays when the user does not say it again. Counted from the time, not
+ * from the number of sweeps: an agent that calls memory_maintain ten times in one minute deletes none.
+ */
+const USER_SAID_DAYS = 7;
 
 export interface DecaySweepDeps {
   db: MemoryDb;
@@ -57,9 +62,8 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     }
   }
 
-  // Decay all STM except active-epic episodes. The words of the user decay too: an old task,
-  // a budget or a rule of a past month must not steer a new session. Said again, a row gets
-  // its full weight again (saveStatement). Decay all LTM except active task_state.
+  // Decay all STM except active-epic episodes and the words of the user (by time, below).
+  // Decay all LTM except active task_state.
   const allStm = await deps.db.all<{ id: string; type: string; content: string }>(
     "SELECT id, type, content FROM memory WHERE tier = 'stm'"
   );
@@ -81,10 +85,21 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     const ph = stmExempt.map((_, i) => `@e${i}`).join(",");
     const params: Record<string, string | number> = { f: stmFactor };
     stmExempt.forEach((id, i) => (params[`e${i}`] = id));
-    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND id NOT IN (${ph})`, params);
+    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND type <> 'user_said' AND id NOT IN (${ph})`, params);
   } else {
-    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm'", [stmFactor]);
+    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm' AND type <> 'user_said'", [stmFactor]);
   }
+
+  // The words of the user decay too: an old task, a budget or a rule of a past month must not steer a
+  // new session. Weight 1 when said (again: saveStatement), STM_ARCHIVE_CUTOFF after USER_SAID_DAYS.
+  const said = await deps.db.all<{ id: string; last_reinforced: string }>(
+    "SELECT id, last_reinforced FROM memory WHERE tier = 'stm' AND type = 'user_said'"
+  );
+  const saidWeights = said.flatMap((r) => {
+    const days = Math.max(0, (Date.parse(now) - Date.parse(r.last_reinforced)) / 86_400_000);
+    return Number.isFinite(days) ? [{ sql: "UPDATE memory SET weight = ? WHERE id = ?", args: [STM_ARCHIVE_CUTOFF ** (days / USER_SAID_DAYS), r.id] }] : [];
+  });
+  if (saidWeights.length > 0) await deps.db.batch(saidWeights);
 
   const tsExempt = Array.from(activeTaskStateIds);
   if (tsExempt.length > 0) {

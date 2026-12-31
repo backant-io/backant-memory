@@ -56,7 +56,7 @@ Repos without a github.com origin share one local file, `ns-__local__.db`, and e
 
 ### Two tiers
 
-- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced. What you said yourself decays the same way, and each time you say it again it gets its full weight again. An active plan (`task_state`) and its episodes do not decay, until the plan has no change for 14 days.
+- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced. What you said yourself goes 7 days after you last said it. Its weight falls with the time, not with the number of sweeps, so a sweep that runs ten times in a row deletes none of it. An active plan (`task_state`) and its episodes do not decay, until the plan has no change for 14 days.
 - **Long-term (ltm)** is for verified, durable knowledge: a decision and why, a gotcha, a command that proved to work, a convention the team agreed on. Writing it requires a reason, it decays slowly (0.98) and it stays. An ltm id looks like `ltm_owner-repo_lesson_003` and every revision is kept in history.
 
 ### Episodes
