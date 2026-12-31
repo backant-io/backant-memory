@@ -14,7 +14,7 @@ const STALE_PLAN_MS = 14 * 86_400_000;
  * Days that a word of the user stays when the user does not say it again. Counted from the time, not
  * from the number of sweeps: an agent that calls memory_maintain ten times in one minute deletes none.
  */
-const USER_SAID_DAYS = 7;
+const USER_SAID_DAYS = 14;
 
 export interface DecaySweepDeps {
   db: MemoryDb;

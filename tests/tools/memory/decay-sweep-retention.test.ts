@@ -37,12 +37,19 @@ describe("decaySweep — words of the user", () => {
 
   // WHY: the owner's store kept "We have a ton of usage limits left" and 256 tasks of past days at full
   // weight, and the prompt hook showed them in new sessions after the facts had changed.
-  it("decay with the time since the user said them, and go after 7 days", async () => {
+  // The owner: 14 days, and the weight falls each day (not one drop at the end).
+  it("lose weight each day and go after 14 days", async () => {
     const db = await open();
     const { id } = await saveStatement(db, embedder, "We have a ton of usage limits left.", day(1));
-    await decaySweep({ db, now: day(4) });
-    expect(await weight(db, id)).toBeCloseTo(0.1 ** (3 / 7));
-    await decaySweep({ db, now: day(9) });
+    let last = 1;
+    for (let d = 2; d <= 14; d++) {
+      await decaySweep({ db, now: day(d) });
+      const w = await weight(db, id);
+      expect(w).toBeCloseTo(0.1 ** ((d - 1) / 14));
+      expect(w).toBeLessThan(last);
+      last = w!;
+    }
+    await decaySweep({ db, now: day(16) });
     expect(await weight(db, id)).toBeUndefined();
   });
 
@@ -51,21 +58,21 @@ describe("decaySweep — words of the user", () => {
     const db = await open();
     const { id } = await saveStatement(db, embedder, "We deploy on Thursdays only.", day(1));
     for (let i = 0; i < 10; i++) await decaySweep({ db, now: day(2) });
-    expect(await weight(db, id)).toBeCloseTo(0.1 ** (1 / 7));
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (1 / 14));
   });
 
   // WHY: a rule that the user still gives is a rule now. Only a newer time counts: the backfill reads old sessions.
-  it("said again, a row gets its full weight and its 7 days again", async () => {
+  it("said again, a row gets its full weight and its 14 days again", async () => {
     const db = await open();
     const { id } = await saveStatement(db, embedder, "We deploy on Thursdays only.", day(10));
     await decaySweep({ db, now: day(13) });
     await saveStatement(db, embedder, "We deploy on Thursdays only.", day(2), undefined, true);
-    expect(await weight(db, id)).toBeCloseTo(0.1 ** (3 / 7));
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (3 / 14));
     await saveStatement(db, embedder, "We deploy on Thursdays only.", day(14));
     expect(await weight(db, id)).toBe(1);
-    await decaySweep({ db, now: day(20) });
-    expect(await weight(db, id)).toBeCloseTo(0.1 ** (6 / 7));
-    await decaySweep({ db, now: day(22) });
+    await decaySweep({ db, now: day(27) });
+    expect(await weight(db, id)).toBeCloseTo(0.1 ** (13 / 14));
+    await decaySweep({ db, now: day(29) });
     expect(await weight(db, id)).toBeUndefined();
   });
 });
