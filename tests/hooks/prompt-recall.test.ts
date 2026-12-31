@@ -85,6 +85,20 @@ describe("formatAge", () => {
 describe("formatPromptRecall", () => {
   const told = (content: string, created: string) => hit({ type: "user_said", content, created, sources: ["hook:UserPromptSubmit"] });
 
+  // WHY: the owner wants the agent to ask about a memory that is used a lot, with no fixed answers, and to change it from the answer.
+  // A subagent or a headless agent has no person to ask.
+  it("asks about the most used entry, only when a person reads the reply", () => {
+    const rows = [hit({ id: "a", accessed: 41 }), hit({ id: "b", accessed: 90, tier: "stm", type: "observation" }), hit({ id: "c" })];
+    const out = formatPromptRecall("o/r", rows, NOW, true);
+    expect(out).toMatch(/Memory check: b was shown 90 times/);
+    expect(out).toContain("with no answer options");
+    expect(out).toContain("memory_edit forget, then memory_write");
+    expect(out.match(/Memory check/g)).toHaveLength(1);
+    expect(formatPromptRecall("o/r", [hit({ accessed: 41 })], NOW, true)).toContain("memory_edit revise");
+    expect(formatPromptRecall("o/r", rows, NOW)).not.toContain("Memory check");
+    expect(formatPromptRecall("o/r", [hit({})], NOW, true)).not.toContain("Memory check");
+  });
+
   it("shows the words of the user with their time, oldest first: a later one replaces an earlier one", () => {
     const out = formatPromptRecall("o/r", [told("The last deploy is Wednesday noon.", "2026-12-22T16:30:00Z"), told("The last deploy is Thursday 14:00.", "2026-12-22T09:05:00Z")], NOW);
     expect(out.match(/\d{4}-\d\d-\d\d \d\d:\d\d: .*/g)!.map((l) => l.slice(18))).toEqual(["The last deploy is Thursday 14:00.", "The last deploy is Wednesday noon."]);

@@ -53,14 +53,15 @@ describe("buildMemoryServer tool profiles", () => {
 
   // WHY: a client with no tool search puts the core tool list in every context of every
   // session, so each character is paid again and again. Say more in the skill, not here.
-  it("core tool list stays below 4,500 characters", async () => {
+  // 4,500 to 4,550 for memory_edit forget: the user must be able to remove a wrong entry.
+  it("core tool list stays below 4,550 characters", async () => {
     const s = await srv("core");
     const client = new Client({ name: "size", version: "1" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([s.createMcpServer().connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(9);
-    expect(JSON.stringify(tools.map(({ _meta, ...t }) => t)).length).toBeLessThan(4500);
+    expect(JSON.stringify(tools.map(({ _meta, ...t }) => t)).length).toBeLessThan(4550);
     // WHY: Claude Code puts only these in each model call (530 tokens, all nine: 2,171). With none
     // loaded, each session that saves or searches needs one more turn to load the tool first.
     expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["memory_recall", "memory_write"]);
@@ -126,6 +127,19 @@ describe("consolidated tool dispatch", () => {
     const pat = (await s.callTool("memory_maintain", { action: "pattern_check", domains: ["ci"] })) as any;
     expect(pat.ci).toBeDefined();
     await expect(s.callTool("memory_edit", { action: "nope", id: "x", reason: "r" })).rejects.toThrow(/action/);
+  });
+
+  // WHY: the user can say that an entry is wrong. Before this action an agent could change the text of an ltm entry only.
+  it("memory_edit forget takes an entry out of recall", async () => {
+    const s = await srv("core");
+    const stm = (await s.callTool("memory_write", { tier: "stm", type: "observation", content: "the deploy runs on Fridays", sources: [] })) as any;
+    await s.callTool("memory_edit", { action: "forget", id: stm.id, reason: "the user said it is old" });
+    const r = (await s.callTool("memory_recall", { cue: "deploy Fridays", k: 5 })) as any;
+    expect(r.hits.map((h: any) => h.id)).not.toContain(stm.id);
+    await expect(s.callTool("memory_edit", { action: "forget", id: stm.id, reason: "again" })).rejects.toThrow(/not found/);
+    // A plan is read with no look at valid_to: forget would leave it active.
+    const plan = (await s.callTool("task_state", { action: "write", epic_id: "e1", title: "T", status: "active", plan: [{ step: "a", status: "active" }], open_threads: [], touched: [], blockers: [] })) as any;
+    await expect(s.callTool("memory_edit", { action: "forget", id: plan.id, reason: "old" })).rejects.toThrow(/task_state/);
   });
 
   it("task_state read/write, memory_graph pending/list, procedure sweep dispatch", async () => {

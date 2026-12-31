@@ -152,6 +152,20 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     reinforce: async (input: any) => reinforce({ db, id: input.id, factor: input.factor ?? 1.2, reason: input.reason ?? "act-cite" }),
     promote: async (input: any) => promote({ db, stm_id: input.stm_id ?? input.id, reason: input.reason }),
     demote: async (input: any) => demote({ db, ltm_id: input.ltm_id ?? input.id, reason: input.reason }),
+    // The user said that an entry is wrong or old. valid_to keeps it for the history; recall shows only rows without it.
+    forget: async (input: any) => {
+      const now = new Date().toISOString();
+      const row = await db.get<{ type: string }>("SELECT type FROM memory WHERE id = ? AND valid_to IS NULL", [input.id]);
+      if (!row) throw new Error(`entry not found: ${input.id}`);
+      // Their readers do not look at valid_to: a plan ends with task_state, the next summary replaces a summary.
+      if (["task_state", "session_summary", "handoff_brief"].includes(row.type)) throw new Error(`forget does not take a ${row.type}`);
+      await db.batch([
+        { sql: "UPDATE memory SET valid_to = ? WHERE id = ? AND valid_to IS NULL", args: [now, input.id] },
+        { sql: "DELETE FROM memory_fts WHERE rowid = (SELECT rowid FROM memory WHERE id = ?)", args: [input.id] },
+        { sql: "INSERT INTO memory_ops_log (cycle_id, op, args, result_summary, timestamp) VALUES (?, 'forget', ?, ?, ?)", args: [UNTRACKED_CYCLE_ID, JSON.stringify({ id: input.id, reason: input.reason }), JSON.stringify({ forgotten: true }), now] },
+      ]);
+      return { id: input.id, forgotten: true };
+    },
     decaySweep: async () => decaySweep({ db }),
     taskStateWrite: async (input: any) => taskStateWrite({ db, embedder, input }),
     taskStateRead: async (input: any) => taskStateRead({ db, input: input ?? {} }),
@@ -231,13 +245,14 @@ export async function buildMemoryServer(opts: BuildOptions): Promise<MemoryServe
     },
     {
       name: "memory_edit",
-      description: "revise: ltm text. promote: to ltm. demote: to stm.",
+      description: "revise: ltm text. promote: to ltm. demote: to stm. forget: wrong or old.",
       inputSchema: { type: "object", required: ["action", "id", "reason"], properties: {
-        action: { type: "string", enum: ["revise", "promote", "demote"] },
+        action: { type: "string", enum: ["revise", "promote", "demote", "forget"] },
         id: { type: "string" }, new_content: { type: "string" }, reason: { type: "string" },
       } },
       handler: async (input: any) => {
-        const a = requireAction(input, ["revise", "promote", "demote"] as const);
+        const a = requireAction(input, ["revise", "promote", "demote", "forget"] as const);
+        if (a === "forget") return h.forget(input);
         if (a === "revise") return h.reviseLtm({ id: input.id, new_content: input.new_content, reason: input.reason });
         if (a === "promote") return h.promote(input);
         return h.demote(input);

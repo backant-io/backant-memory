@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { cut } from "../hooks/clip.js";
+import { treeRoot } from "./staleness.js";
 import { DEFAULT_EMBEDDING_MODEL, resolvePaths } from "../paths.js";
 import type { Embedder } from "../ollama/embeddings.js";
 import { recall, type RecallDeps, type RecallHit } from "../tools/memory/recall.js";
@@ -98,19 +102,83 @@ export function answersOf(response: unknown): string[] {
  * What a prompt gets: the rows of the agent, and words of the user in places of their own.
  * Words of the user look like a prompt, so in one list they would push out what the agent verified.
  */
-export async function recallForPrompt(deps: RecallDeps): Promise<RecallHit[]> {
-  const { cue, k } = deps.input;
+export async function recallForPrompt(deps: RecallDeps, cwd?: string): Promise<RecallHit[]> {
+  const { cue, k = 10 } = deps.input;
   // Both searches have the same cue: one call to the model.
   let vector: Promise<Float32Array> | undefined;
   const embedder = { embed: (text: string) => (vector ??= deps.embedder.embed(text)) } as Embedder;
   const limit = (min: number) => (resolvePaths().embeddingModel === DEFAULT_EMBEDDING_MODEL ? min : undefined);
   const found = await Promise.allSettled([
-    recall({ ...deps, embedder, input: { cue, k, not_types: NOT_FOR_PROMPTS, min_score: limit(MIN_SCORE) } }),
+    // More than k: a row whose files are gone gives its place to the next one.
+    recall({ ...deps, embedder, input: { cue, k: cwd ? 2 * k : k, not_types: NOT_FOR_PROMPTS, min_score: limit(MIN_SCORE) } }),
     recall({ ...deps, embedder, input: { cue, k: MAX_SAID, types: ["user_said"], min_score: limit(MIN_SCORE_SAID) } }),
   ]);
   if (found.every((r) => r.status === "rejected")) throw (found[0] as PromiseRejectedResult).reason;
   const [rows, said] = found.map((r) => (r.status === "fulfilled" ? r.value : []));
-  return [...rows!, ...(await withUpdates(deps.db, said!, limit(MIN_NEAR) ?? 0).catch(() => said!))];
+  const ranked = cwd ? lowerGone(treeRoot(cwd), rows!, limit(MIN_SCORE) ?? -Infinity).slice(0, k) : rows!;
+  const all = [...ranked, ...(await withUpdates(deps.db, said!, limit(MIN_NEAR) ?? 0).catch(() => said!))];
+  return withAccess(deps.db, all).catch(() => all);
+}
+
+/**
+ * The owner (2026-12-31): the agent asks from time to time if a memory is still correct, more often when
+ * the memory is used more. A row that the prompt recall showed this often since its last confirmation gets
+ * a question. On one real store (22 days) this gave about 3 questions a day, 17 on the busiest day, and 33
+ * rows were already over it.
+ */
+export const ASK_AFTER = 40;
+/** recall_trace keeps 30 days (sweepRecallTraces). */
+const ACCESS_DAYS = 30;
+
+/** Mark the hits that the prompt recall showed ASK_AFTER times or more since they were last confirmed (reinforced, revised or said again). */
+async function withAccess(db: MemoryDb, hits: RecallHit[], now = new Date()): Promise<RecallHit[]> {
+  if (hits.length === 0) return hits;
+  const since = new Date(now.getTime() - ACCESS_DAYS * 86_400_000).toISOString();
+  const found = await db.all<{ id: string; n: number }>(
+    `SELECT m.id, COUNT(*) AS n FROM recall_trace t, json_each(t.results) j JOIN memory m ON m.id = json_extract(j.value, '$.id')
+     WHERE t.caller = 'prompt' AND t.timestamp > ? AND t.timestamp > m.last_reinforced AND m.id IN (${hits.map(() => "?").join(",")})
+     GROUP BY m.id`,
+    [since, ...hits.map((h) => h.id)],
+  );
+  const n = new Map(found.filter((r) => Number(r.n) >= ASK_AFTER).map((r) => [r.id, Number(r.n)]));
+  return hits.map((h) => (n.has(h.id) ? { ...h, accessed: n.get(h.id) } : h));
+}
+
+/**
+ * A row whose cited files are all gone loses as much as a full keyword match gives (W_BM25 in
+ * recall.ts). In one real store 1,207 rows cited a file that was not there any more, and these
+ * showed in 140 of 240 prompts. A row with some files gone loses a part.
+ */
+const GONE_PENALTY = 0.3;
+
+/** A source that names a file: "src/a.ts", "src/a.ts:12-30", "/abs/b.md", "~/c.json", an anchor "at:src/a.ts:…". */
+function fileOf(source: unknown, root: string): string | null {
+  if (typeof source !== "string" || source.includes("://") || /\s/.test(source)) return null;
+  const path = source.replace(/^at:/, "").replace(/(?::\d+(?:-\d+)?)?(?::\d+:[\d.a-f]+)?$/, "");
+  if (!/\.[A-Za-z]\w{0,4}$/.test(path)) return null; // "v0.5.0" is not a file
+  // "\\server\share\a.ts": on Windows a check of such a path connects to that server. A row can come from an answer of a model.
+  if (UNC.test(path)) return null;
+  const abs = path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(root, path);
+  return UNC.test(abs) ? null : abs;
+}
+const UNC = /^[\\/]{2}/;
+/** A row with more sources is rare. Each check is a call to the disk, and the hook has a deadline. */
+const MAX_FILES = 8;
+
+/** The share of the cited files that are not in the working tree. 0 for a row that cites no file. */
+export function goneShare(root: string, sources: unknown[]): number {
+  const files = sources.map((s) => fileOf(s, root)).filter((f): f is string => f !== null).slice(0, MAX_FILES);
+  return files.length ? files.filter((f) => !existsSync(f)).length / files.length : 0;
+}
+
+function lowerGone(root: string, rows: RecallHit[], min: number): RecallHit[] {
+  const out: RecallHit[] = [];
+  for (const h of rows) {
+    const score = h.score - GONE_PENALTY * goneShare(root, h.sources ?? []);
+    // Recall lets a row below the minimum in when the model is down or the row has no vector. The penalty must not take it out then.
+    if (score >= min || h.score < min) out.push({ ...h, score });
+  }
+  return out.sort((a, b) => b.score - a.score);
 }
 
 /**
@@ -151,6 +219,7 @@ export async function saveStatement(db: MemoryDb, embedder: Embedder, text: stri
   // "retained": the sweep of an older version (backant-kairos has one) deletes no row with this tag.
   if (!same) return { id: (await writeStm({ db, embedder, fromUser: true, input: { type: "user_said", content: text, sources: [source, "retained"] }, now })).id, isNew: true };
   const at = now().toISOString();
-  await db.run("UPDATE memory SET created = MAX(created, ?), last_reinforced = MAX(last_reinforced, ?) WHERE id = ?", [at, at, same.id]);
+  // Said again: the full weight again. Only a later time counts: the backfill reads old sessions.
+  await db.run("UPDATE memory SET weight = CASE WHEN ? > last_reinforced THEN MAX(weight, 1.0) ELSE weight END, created = MAX(created, ?), last_reinforced = MAX(last_reinforced, ?) WHERE id = ?", [at, at, at, same.id]);
   return { id: same.id, isNew: false };
 }

@@ -8,6 +8,14 @@ import {
 } from "../../memory/decay.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 
+/** An active plan with no change for this time is an old plan: the audit of one real store found 56 of them. */
+const STALE_PLAN_MS = 14 * 86_400_000;
+/**
+ * Days that a word of the user stays when the user does not say it again. Counted from the time, not
+ * from the number of sweeps: an agent that calls memory_maintain ten times in one minute deletes none.
+ */
+const USER_SAID_DAYS = 14;
+
 export interface DecaySweepDeps {
   db: MemoryDb;
   cycleId?: string;
@@ -35,15 +43,17 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
 
   // Compute the set of active epic ids — episodes under a live epic and the
   // active task_state rows themselves are exempt from decay (spec §1.1, §1.2).
-  const tsRows = await deps.db.all<{ id: string; content: string }>(
-    "SELECT id, content FROM memory WHERE type = 'task_state'"
+  // A plan with no change for STALE_PLAN_MS is not live: it and its episodes decay.
+  const tsRows = await deps.db.all<{ id: string; content: string; last_reinforced: string }>(
+    "SELECT id, content, last_reinforced FROM memory WHERE type = 'task_state'"
   );
+  const liveSince = new Date(Date.parse(now) - STALE_PLAN_MS).toISOString();
   const activeEpicIds = new Set<string>();
   const activeTaskStateIds = new Set<string>();
   for (const r of tsRows) {
     try {
       const c = JSON.parse(r.content) as { epic_id: string; status: string };
-      if (c.status === "active") {
+      if (c.status === "active" && r.last_reinforced >= liveSince) {
         activeEpicIds.add(c.epic_id);
         activeTaskStateIds.add(r.id);
       }
@@ -52,8 +62,8 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     }
   }
 
-  // Decay all STM except active-epic episodes and the words of the user: a rule stays
-  // a rule until the user says something else. Decay all LTM except active task_state.
+  // Decay all STM except active-epic episodes and the words of the user (by time, below).
+  // Decay all LTM except active task_state.
   const allStm = await deps.db.all<{ id: string; type: string; content: string }>(
     "SELECT id, type, content FROM memory WHERE tier = 'stm'"
   );
@@ -80,6 +90,17 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm' AND type <> 'user_said'", [stmFactor]);
   }
 
+  // The words of the user decay too: an old task, a budget or a rule of a past month must not steer a
+  // new session. Weight 1 when said (again: saveStatement), STM_ARCHIVE_CUTOFF after USER_SAID_DAYS.
+  const said = await deps.db.all<{ id: string; last_reinforced: string }>(
+    "SELECT id, last_reinforced FROM memory WHERE tier = 'stm' AND type = 'user_said'"
+  );
+  const saidWeights = said.flatMap((r) => {
+    const days = Math.max(0, (Date.parse(now) - Date.parse(r.last_reinforced)) / 86_400_000);
+    return Number.isFinite(days) ? [{ sql: "UPDATE memory SET weight = ? WHERE id = ?", args: [STM_ARCHIVE_CUTOFF ** (days / USER_SAID_DAYS), r.id] }] : [];
+  });
+  if (saidWeights.length > 0) await deps.db.batch(saidWeights);
+
   const tsExempt = Array.from(activeTaskStateIds);
   if (tsExempt.length > 0) {
     const ph = tsExempt.map((_, i) => `@t${i}`).join(",");
@@ -94,11 +115,12 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
   // active-epic exemption is enforced below via exemptIds.has(id); the
   // `retained`-tag exemption (spec §4.3) is additionally pinned here in SQL so a
   // surprise-retained episode is never even selected for archival. Both
-  // exemptions co-exist.
+  // exemptions co-exist. The words of the user carry the tag only for the sweep of
+  // older versions (backant-kairos): here they go like other STM.
   const toArchive = await deps.db.all<{ id: string }>(
     `SELECT id FROM memory
       WHERE tier='stm' AND weight < ?
-        AND sources NOT LIKE '%"retained"%'`,
+        AND (sources NOT LIKE '%"retained"%' OR type = 'user_said')`,
     [STM_ARCHIVE_CUTOFF]
   );
   for (const { id } of toArchive) {
