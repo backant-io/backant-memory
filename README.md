@@ -56,7 +56,7 @@ Repos without a github.com origin share one local file, `ns-__local__.db`, and e
 
 ### Two tiers
 
-- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced. What you said yourself keeps its full weight and stays until you `forget` it.
+- **Short-term (stm)** is for observations, hypotheses, anomalies and episodes. It decays with every sweep (weight times 0.7) and is archived below 0.1 unless it gets reinforced. What you said yourself decays the same way, and each time you say it again it gets its full weight again. An active plan (`task_state`) and its episodes do not decay, until the plan has no change for 14 days.
 - **Long-term (ltm)** is for verified, durable knowledge: a decision and why, a gotcha, a command that proved to work, a convention the team agreed on. Writing it requires a reason, it decays slowly (0.98) and it stays. An ltm id looks like `ltm_owner-repo_lesson_003` and every revision is kept in history.
 
 ### Episodes
@@ -71,7 +71,7 @@ Recall is hybrid: the cue goes through BM25 full-text search and a cosine search
 0.3 · bm25 + 1.2 · cosine + 0.1 · weight + 0.05 · recency + 0.05 · citations
 ```
 
-A prompt gets up to 4 entries your agent wrote and up to 6 things you said, and everything below a minimum score stays out.
+A prompt gets up to 4 entries your agent wrote and up to 6 things you said, and everything below a minimum score stays out. An entry whose cited files are not in the working tree loses up to 0.3 of its score.
 
 Recency decays over 30 days and the citation term is capped at 5. Results are cached per cue until the store changes and every recall writes a trace, so you can see later why a hit ranked where it did. Hits carry `created` and `last_reinforced` so a months-old note reads as months old.
 

@@ -8,6 +8,9 @@ import {
 } from "../../memory/decay.js";
 import { UNTRACKED_CYCLE_ID } from "../../memory/constants.js";
 
+/** An active plan with no change for this time is an old plan: the audit of one real store found 56 of them. */
+const STALE_PLAN_MS = 14 * 86_400_000;
+
 export interface DecaySweepDeps {
   db: MemoryDb;
   cycleId?: string;
@@ -35,15 +38,17 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
 
   // Compute the set of active epic ids — episodes under a live epic and the
   // active task_state rows themselves are exempt from decay (spec §1.1, §1.2).
-  const tsRows = await deps.db.all<{ id: string; content: string }>(
-    "SELECT id, content FROM memory WHERE type = 'task_state'"
+  // A plan with no change for STALE_PLAN_MS is not live: it and its episodes decay.
+  const tsRows = await deps.db.all<{ id: string; content: string; last_reinforced: string }>(
+    "SELECT id, content, last_reinforced FROM memory WHERE type = 'task_state'"
   );
+  const liveSince = new Date(Date.parse(now) - STALE_PLAN_MS).toISOString();
   const activeEpicIds = new Set<string>();
   const activeTaskStateIds = new Set<string>();
   for (const r of tsRows) {
     try {
       const c = JSON.parse(r.content) as { epic_id: string; status: string };
-      if (c.status === "active") {
+      if (c.status === "active" && r.last_reinforced >= liveSince) {
         activeEpicIds.add(c.epic_id);
         activeTaskStateIds.add(r.id);
       }
@@ -52,8 +57,9 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     }
   }
 
-  // Decay all STM except active-epic episodes and the words of the user: a rule stays
-  // a rule until the user says something else. Decay all LTM except active task_state.
+  // Decay all STM except active-epic episodes. The words of the user decay too: an old task,
+  // a budget or a rule of a past month must not steer a new session. Said again, a row gets
+  // its full weight again (saveStatement). Decay all LTM except active task_state.
   const allStm = await deps.db.all<{ id: string; type: string; content: string }>(
     "SELECT id, type, content FROM memory WHERE tier = 'stm'"
   );
@@ -75,9 +81,9 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
     const ph = stmExempt.map((_, i) => `@e${i}`).join(",");
     const params: Record<string, string | number> = { f: stmFactor };
     stmExempt.forEach((id, i) => (params[`e${i}`] = id));
-    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND type <> 'user_said' AND id NOT IN (${ph})`, params);
+    await deps.db.run(`UPDATE memory SET weight = weight * @f WHERE tier = 'stm' AND id NOT IN (${ph})`, params);
   } else {
-    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm' AND type <> 'user_said'", [stmFactor]);
+    await deps.db.run("UPDATE memory SET weight = weight * ? WHERE tier = 'stm'", [stmFactor]);
   }
 
   const tsExempt = Array.from(activeTaskStateIds);
@@ -94,11 +100,12 @@ export async function decaySweep(deps: DecaySweepDeps): Promise<{
   // active-epic exemption is enforced below via exemptIds.has(id); the
   // `retained`-tag exemption (spec §4.3) is additionally pinned here in SQL so a
   // surprise-retained episode is never even selected for archival. Both
-  // exemptions co-exist.
+  // exemptions co-exist. The words of the user carry the tag only for the sweep of
+  // older versions (backant-kairos): here they go like other STM.
   const toArchive = await deps.db.all<{ id: string }>(
     `SELECT id FROM memory
       WHERE tier='stm' AND weight < ?
-        AND sources NOT LIKE '%"retained"%'`,
+        AND (sources NOT LIKE '%"retained"%' OR type = 'user_said')`,
     [STM_ARCHIVE_CUTOFF]
   );
   for (const { id } of toArchive) {

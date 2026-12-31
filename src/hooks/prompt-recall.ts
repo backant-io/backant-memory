@@ -367,7 +367,7 @@ if (isHookEntry("prompt-recall")) {
       if (hits === null) {
         try {
           const ctx = await buildMemoryContext({ workspaceCwd: project, embeddingModel: paths.embeddingModel, forceLocal: true, kairosHome: paths.home, busy: FAIL_FAST });
-          hits = await recallForPrompt({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } });
+          hits = await recallForPrompt({ db: ctx.db, embedder, caller: "prompt", input: { cue, k: K } }, project);
           repo = ctx.db.repo || project;
         } catch { /* no recall: the code can still help */ }
       }

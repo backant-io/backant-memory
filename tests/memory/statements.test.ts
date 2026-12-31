@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
-import { answersOf, lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
+import { answersOf, goneShare, lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
 import { writeLtm } from "../../src/tools/memory/write-ltm.js";
 import { promote } from "../../src/tools/memory/promote.js";
@@ -205,6 +205,28 @@ describe("recallForPrompt", () => {
     const said = (await recallForPrompt({ db, embedder, input: { cue, k: 4 } })).map((h) => h.content);
     expect(said).toEqual(["We deploy on Thursdays only."]);
     await db.close();
+  });
+
+  // WHY: in one real store 1,207 rows cited a file that was gone, and they showed in 140 of 240 prompts.
+  // The agent then looks for code that is not there.
+  it("a row whose cited files are gone gives its place to a row whose files are there", async () => {
+    const tree = mkdtempSync(join(dir, "tree-"));
+    writeFileSync(join(tree, "there.ts"), "");
+    const db = await openMemoryDb({ localPath: join(dir, `${n++}.db`), repo: "o/r" });
+    for (const f of ["gone.ts:12-30", "there.ts"]) await writeStm({ db, embedder, input: { type: "observation", content: "The deploy job needs a token.", sources: [f] } });
+    const top = await recallForPrompt({ db, embedder, input: { cue, k: 1 } }, tree);
+    expect(top.filter((h) => h.type === "observation").map((h) => h.sources)).toEqual([["there.ts"]]);
+    const both = (await recallForPrompt({ db, embedder, input: { cue, k: 2 } }, tree)).filter((h) => h.type === "observation");
+    expect(both.map((h) => h.sources[0])).toEqual(["there.ts", "gone.ts:12-30"]);
+    expect(both[0]!.score - both[1]!.score).toBeCloseTo(0.3);
+    await db.close();
+  });
+
+  it("counts only sources that name a file", () => {
+    const tree = mkdtempSync(join(dir, "tree-"));
+    writeFileSync(join(tree, "a.ts"), "");
+    expect(goneShare(tree, ["a.ts:3", "https://x.io/b.ts", "hook:UserPromptSubmit", "retained", "v0.5.0", "issue #49"])).toBe(0);
+    expect(goneShare(tree, ["a.ts", "at:b.ts:1-2:1:5.0123456789ab"])).toBe(0.5);
   });
 
   it("asks the model one time for both searches", async () => {

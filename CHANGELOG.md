@@ -2,6 +2,14 @@
 
 Versions follow the git tags and GitHub Releases. 0.3.0 and 0.4.0 were tagged on GitHub and reached npm together with 0.4.1.
 
+## Unreleased
+
+Changes:
+
+- The decay sweep also decays what you said: an old task, a budget or a rule of a past month no longer steers a new session. Each time you say it again it gets its full weight again. In 0.5.0 these rows kept their weight for ever.
+- An active plan with no change for 14 days no longer stops the decay of itself and of its episodes.
+- The prompt recall lowers the score of an entry whose cited files are not in the working tree, by up to 0.3, and the next entry takes its place.
+
 ## 0.5.0 (2026-12-23)
 
 Upgrade notes:
