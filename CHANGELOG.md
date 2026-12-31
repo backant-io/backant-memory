@@ -9,6 +9,8 @@ Changes:
 - The decay sweep also removes what you said: its weight falls each day, and it goes 14 days after you last said it. An old task, a budget or a rule of a past month no longer steers a new session. The time decides, not the number of sweeps. In 0.5.0 these rows kept their weight for ever.
 - An active plan with no change for 14 days no longer stops the decay of itself and of its episodes.
 - The prompt recall lowers the score of an entry whose cited files are not in the working tree, by up to 0.3, and the next entry takes its place.
+- When the prompt recall has shown an entry 40 times since anyone confirmed it, the agent asks you in its own words if it is still correct, and changes the memory from your answer: it confirms, revises or forgets the entry. Only in sessions with a person.
+- `memory_edit` has the new action `forget` for an entry that is wrong or old. The entry keeps its history.
 
 ## 0.5.0 (2026-12-23)
 

@@ -52,6 +52,8 @@ export interface RecallHit {
   created?: string;
   last_reinforced?: string;
   edges?: unknown[];
+  /** Prompt recall only: times shown since the last confirmation, when that is enough for a question to the user. */
+  accessed?: number;
 }
 
 export interface MemoryRowForScore {

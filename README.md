@@ -77,7 +77,7 @@ Recency decays over 30 days and the citation term is capped at 5. Results are ca
 
 ### Reinforce and curate
 
-When a recalled entry proved right, `memory_reinforce` raises its citation count and its ranking boost. `memory_edit` revises an ltm entry with an audit trail, promotes stm to ltm once the evidence is there, or demotes ltm back to stm when it was contradicted. `memory_maintain` runs the decay sweep and checks a domain for repeated failure patterns before you retry an approach.
+When a recalled entry proved right, `memory_reinforce` raises its citation count and its ranking boost. `memory_edit` revises an ltm entry with an audit trail, promotes stm to ltm once the evidence is there, or demotes ltm back to stm when it was contradicted, and forgets an entry that is wrong or old. When the prompt recall has shown an entry 40 times since anyone confirmed it, it asks the agent to ask you, in its own words, if the entry is still correct, and to change the memory from your answer. An entry that is used more gets this question more often. Subagents and headless agents get no such question. `memory_maintain` runs the decay sweep and checks a domain for repeated failure patterns before you retry an approach.
 
 ### Edges
 
@@ -97,7 +97,7 @@ Nine tools, each with an `action` enum where it has more than one job.
 | `memory_write` | write a memory; `tier: stm` or `ltm`, ltm needs a `reason` |
 | `memory_write_episode` | record an attempt with expected vs actual outcome and evidence |
 | `memory_reinforce` | a recalled entry proved right |
-| `memory_edit` | `revise`, `promote` or `demote` an entry |
+| `memory_edit` | `revise`, `promote`, `demote` or `forget` an entry |
 | `memory_graph` | `propose`, `approve`, `reject`, `pending` or `list` edges |
 | `procedure` | `grounding`, `propose`, `outcome` or `sweep` |
 | `task_state` | `read` or `write` the plan for an epic |

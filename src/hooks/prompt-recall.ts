@@ -123,7 +123,8 @@ function renderSources(h: RecallHit & { changed?: string[] }): string {
 /** "2026-12-22 19:47" in the time zone of the user: two statements of one day need an order. */
 const localTime = (iso = "") => new Date(iso).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 
-export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): string {
+/** `ask`: a person reads the reply (not a subagent, not a headless agent), so the agent can ask about one memory. */
+export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date, ask = false): string {
   const shown = hits.filter((h) => !SKIP_TYPES.has(h.type) && h.content.trim().length > 0);
   if (shown.length === 0) return "";
   const usable = shown.filter((h) => h.type !== "user_said");
@@ -140,7 +141,14 @@ export function formatPromptRecall(repo: string, hits: RecallHit[], now: Date): 
     "What the user said in earlier sessions, oldest first. The decisions, rules and facts still apply, and a later one replaces an earlier one. The tasks are from that time: do one only if the user asks for it now.",
     ...said.map((h) => `- ${localTime(h.created)}: ${renderContent(h)}`),
   ];
-  return [`## Memory recall — ${repo} (automatic, backant-memory)`, ...knowledge, ...words].join("\n");
+  // The owner: no fixed answers. The agent reads the free answer and changes the memory to agree with it.
+  const check = ask ? [...usable, ...said].filter((h) => h.accessed).sort((a, b) => b.accessed! - a.accessed!)[0] : undefined;
+  const question = !check ? [] : [
+    `Memory check: ${check.id} was shown ${check.accessed} times since anyone confirmed it: "${clip(renderContent(check), 200)}" ` +
+      "At the end of your reply, ask the user in your own words, with no answer options, if it is still correct. " +
+      `Then make the memory agree with the answer: correct → memory_reinforce; changed → ${check.tier === "ltm" ? "memory_edit revise with the new text" : "memory_edit forget, then memory_write the new fact"}; wrong or old → memory_edit forget.`,
+  ];
+  return [`## Memory recall — ${repo} (automatic, backant-memory)`, ...knowledge, ...words, ...question].join("\n");
 }
 
 // ---- the session's latest question, for the Stop capture hook ---------------------
@@ -342,10 +350,11 @@ if (isHookEntry("prompt-recall")) {
         const fresh = checkStale(project, hits.filter((h) => !seen.has(h.id)));
         // A captured answer helps to choose the code. Its text would only cost tokens, so it shows only when no code does.
         const [learned, answers] = [fresh.filter((h) => !h.sources?.includes("capture:stop")), fresh];
-        const rows = formatPromptRecall(repo, learned, now);
+        const ask = !call && !isHeadless();
+        const rows = formatPromptRecall(repo, learned, now, ask);
         const code = prefetch(cwd, cue, places, hits, seen, MAX_CONTEXT_CHARS - rows.length - 2);
         const shown = code.text ? learned : answers;
-        const context = code.text ? [rows, code.text].filter(Boolean).join("\n\n") : formatPromptRecall(repo, answers, now);
+        const context = code.text ? [rows, code.text].filter(Boolean).join("\n\n") : formatPromptRecall(repo, answers, now, ask);
         if (!context) return;
         await emit(call ? agentOutput(call, context) : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } });
         if (!call) rememberInjected(paths.dbDir, sessionId, [...shown, ...code.ids.map((id) => ({ id }))]);

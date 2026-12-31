@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMemoryDb } from "../../src/memory/libsql-db.js";
-import { answersOf, goneShare, lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
+import { answersOf, ASK_AFTER, goneShare, lastingStatement, recallForPrompt, saveStatement } from "../../src/memory/statements.js";
+import { reinforce } from "../../src/tools/memory/reinforce.js";
 import { writeStm } from "../../src/tools/memory/write-stm.js";
 import { writeLtm } from "../../src/tools/memory/write-ltm.js";
 import { promote } from "../../src/tools/memory/promote.js";
@@ -219,6 +220,24 @@ describe("recallForPrompt", () => {
     const both = (await recallForPrompt({ db, embedder, input: { cue, k: 2 } }, tree)).filter((h) => h.type === "observation");
     expect(both.map((h) => h.sources[0])).toEqual(["there.ts", "gone.ts:12-30"]);
     expect(both[0]!.score - both[1]!.score).toBeCloseTo(0.3);
+    await db.close();
+  });
+
+  // WHY: the owner wants a question about a memory more often when the memory is used more.
+  // A confirmation starts the count again, so a row that is still right is not asked about each time.
+  it("marks a row that the prompt recall showed ASK_AFTER times since it was last confirmed", async () => {
+    const db = await store();
+    const once = (await recallForPrompt({ db, embedder, caller: "prompt", input: { cue, k: 1 } })).find((h) => h.type === "observation")!;
+    expect(once.accessed).toBeUndefined();
+    const results = JSON.stringify([{ id: once.id, rank: 1, injected: true }]);
+    const t = new Date().toISOString();
+    // The same cue again comes from the cache and writes no trace.
+    for (let i = 0; i < ASK_AFTER - 1; i++) await db.run("INSERT INTO recall_trace (repo, caller, cue, k, results, timestamp) VALUES ('o/r', 'prompt', 'x', 1, ?, ?)", [results, t]);
+    const asked = (await recallForPrompt({ db, embedder, caller: "prompt", input: { cue, k: 1 } })).find((h) => h.id === once.id)!;
+    expect(asked.accessed).toBe(ASK_AFTER);
+    await reinforce({ db, id: once.id, factor: 1.2, reason: "act-cite" });
+    const confirmed = (await recallForPrompt({ db, embedder, caller: "prompt", input: { cue, k: 1 } })).find((h) => h.id === once.id)!;
+    expect(confirmed.accessed).toBeUndefined();
     await db.close();
   });
 

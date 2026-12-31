@@ -116,7 +116,32 @@ export async function recallForPrompt(deps: RecallDeps, cwd?: string): Promise<R
   if (found.every((r) => r.status === "rejected")) throw (found[0] as PromiseRejectedResult).reason;
   const [rows, said] = found.map((r) => (r.status === "fulfilled" ? r.value : []));
   const ranked = cwd ? lowerGone(treeRoot(cwd), rows!, limit(MIN_SCORE) ?? -Infinity).slice(0, k) : rows!;
-  return [...ranked, ...(await withUpdates(deps.db, said!, limit(MIN_NEAR) ?? 0).catch(() => said!))];
+  const all = [...ranked, ...(await withUpdates(deps.db, said!, limit(MIN_NEAR) ?? 0).catch(() => said!))];
+  return withAccess(deps.db, all).catch(() => all);
+}
+
+/**
+ * The owner (2026-12-31): the agent asks from time to time if a memory is still correct, more often when
+ * the memory is used more. A row that the prompt recall showed this often since its last confirmation gets
+ * a question. On one real store (22 days) this gave about 3 questions a day, 17 on the busiest day, and 33
+ * rows were already over it.
+ */
+export const ASK_AFTER = 40;
+/** recall_trace keeps 30 days (sweepRecallTraces). */
+const ACCESS_DAYS = 30;
+
+/** Mark the hits that the prompt recall showed ASK_AFTER times or more since they were last confirmed (reinforced, revised or said again). */
+async function withAccess(db: MemoryDb, hits: RecallHit[], now = new Date()): Promise<RecallHit[]> {
+  if (hits.length === 0) return hits;
+  const since = new Date(now.getTime() - ACCESS_DAYS * 86_400_000).toISOString();
+  const found = await db.all<{ id: string; n: number }>(
+    `SELECT m.id, COUNT(*) AS n FROM recall_trace t, json_each(t.results) j JOIN memory m ON m.id = json_extract(j.value, '$.id')
+     WHERE t.caller = 'prompt' AND t.timestamp > ? AND t.timestamp > m.last_reinforced AND m.id IN (${hits.map(() => "?").join(",")})
+     GROUP BY m.id`,
+    [since, ...hits.map((h) => h.id)],
+  );
+  const n = new Map(found.filter((r) => Number(r.n) >= ASK_AFTER).map((r) => [r.id, Number(r.n)]));
+  return hits.map((h) => (n.has(h.id) ? { ...h, accessed: n.get(h.id) } : h));
 }
 
 /**
